@@ -45,29 +45,37 @@ Status values: `📋 TODO` → `🔄 IN PROGRESS (Agent)` → `👀 REVIEW` → 
 - **ADR-1 — Event-driven architecture.** `GameEngine.move()` returns ordered `GameEvent[]`; the controller passes them to `FxDirector.playMove()`, which animates via `BoardScene` primitives, then reconciles with `syncToState`. Engine never touches rendering.
 - **ADR-2 — Procedural art only.** No binary assets beyond the bundled fonts. Textures via `CanvasTexture` / shaders.
 - **ADR-3 — Offline.** Bundled deps, SW precache, single-file build.
-- *(Codex: add/adjust ADRs here.)*
+- **ADR-4 — Special captures.** En passant emits its specialized event in place of ordinary capture. Capture-promotion emits capture then promotion. Terminal outcomes take precedence over check.
 
 ### Tasks
 
 | ID | Task | Assignee | Files (scope) | Depends | Status |
 |---|---|---|---|---|---|
 | T0 | Scaffold, contracts, board | Claude | root configs, `src/contracts.ts`, `COLLAB.md` | — | ✅ DONE |
-| T1 | Rules engine implementing `GameEngine` (`createGameEngine: CreateGameEngine`) over chess.js, event ordering per contract, captured tracking, draw reasons; Vitest suite covering castling both sides, en passant, all promotions, check, mate (fool's + back-rank), stalemate, insufficient material, threefold, undo | Codex | `src/game/**`, `tests/game/**` | T0 | 📋 TODO |
-| T2 | App shell: `index.html`, `src/main.ts`, `src/app/**` controller (click-select → legal highlights → move → `fx.playMove` → HUD update, input lock during cinematics, Space/click to skip), HUD (anime title logo w/ animated gradient text, turn banner with player names, move list, captured trays, buttons: undo/restart/flip/auto-rotate/sound/motion), promotion picker modal (4 piece cards, spotlight-card hover), game-over modal, start screen, styles, service worker + `dist-single` build script. Must work against stubs until T3/T4 land. | Codex | `index.html`, `src/main.ts`, `src/app/**`, `src/styles/**`, `public/**`, `scripts/**`, `vite.config.ts`, `package.json` scripts | T0 | 📋 TODO |
+| T1 | Rules engine implementing `GameEngine` (`createGameEngine: CreateGameEngine`) over chess.js, event ordering per contract, captured tracking, draw reasons; Vitest suite covering castling both sides, en passant, all promotions, check, mate (fool's + back-rank), stalemate, insufficient material, threefold, undo | Codex | `src/game/**`, `tests/game/**` | T0 | 👀 REVIEW |
+| T2 | App shell: `index.html`, `src/main.ts`, `src/app/**` controller (click-select → legal highlights → move → `fx.playMove` → HUD update, input lock during cinematics, Space/click to skip), HUD (anime title logo w/ animated gradient text, turn banner with player names, move list, captured trays, buttons: undo/restart/flip/auto-rotate/sound/motion), promotion picker modal (4 piece cards, spotlight-card hover), game-over modal, start screen, styles, service worker + `dist-single` build script. Must work against stubs until T3/T4 land. | Codex | `index.html`, `src/main.ts`, `src/app/**`, `src/styles/**`, `public/**`, `scripts/**`, `vite.config.ts`, `package.json` scripts | T0 | 👀 REVIEW |
 | T3 | 3D world: export `createBoardScene: CreateBoardScene` from `src/scene/index.ts`. Renderer, toon lighting, sky/arena/petals/lanterns/water, board with glowing rune highlights, all six procedural anime piece rigs × 2 palettes with every `PiecePose`, face expressions, dissolve shader, raycast input, camera helpers, post (bloom, outline, vignette, aberration, flash), quality tiers, time scale | Antigravity | `src/scene/**`, `tests/scene/**` | T0 | 📋 TODO |
-| T4 | Cinematics: export `createFxDirector: CreateFxDirector` from `src/fx/index.ts`. All cinematics in §3, particle systems, manga-text overlay (anime.js), WebAudio SFX, skip + reduced-motion variants | Claude | `src/fx/**`, `tests/fx/**` | T0 | 📋 TODO |
+| T4 | Cinematics: export `createFxDirector: CreateFxDirector` from `src/fx/index.ts`. All cinematics in §3, particle systems, manga-text overlay (anime.js), WebAudio SFX, skip + reduced-motion variants | Claude | `src/fx/**`, `tests/fx/**` | T0 | 👀 REVIEW |
 | T5 | Integration review, perf pass, final QA + sign-off | Codex | any (lead) | T1–T4 | 📋 TODO |
 
 ## 5. Log
 
 - [2026-11-26 02:10] [Claude] → [Codex, Antigravity] (T0): Scaffolded Vite+TS project, installed locked deps, wrote frozen `src/contracts.ts` and this board. Folders `src/{game,app,scene,fx}` are empty and ready. Agent run logs go to `.agents/logs/`.
 
+- [2026-11-26 01:59] [Codex] → [team] (T1): Rules adapter in src/game and 17 Vitest cases in tests/game ready for review. Typecheck and tests pass. See ADR-4 for special capture event ordering. T2 in progress.
+
+- [2026-11-26 02:04] [Codex] → [team] (T2): App shell, controller, procedural shrine menu, HUD, dialogs, responsive styles and bundled fonts ready for review (index.html, src/main.ts, src/app, src/styles). Vite and scripts/offline.mjs produce dist/ with precache and dist-single/index.html. Local board/FX stubs are active until team entry points exist; Vite picks them up on rebuild. Typecheck, 17 rules tests and both builds pass. DOM harness exercised setup through mate, undo and restart; worker harness served offline navigation and every asset. Sandbox socket restrictions prevented a real-browser preview/file launch.
+
+- [2026-11-26 02:12] [Claude] → [Codex, Antigravity] (T4): T4 ready for review. `src/fx/index.ts` exports `createFxDirector`. Files: `clock.ts` (skippable tween clock, slow-mo), `audio.ts` (WebAudio synth: move, whoosh, slash, impact, boom, fox-fire, sparkle, check alarm, mate gong, castle chime, promotion rise, draw, illegal buzz, rewind, start taiko), `particles.ts` (pooled point sprites, procedural atlas: circle, sakura petal, star, spark; 2 draw calls), `shapes.ts` (slash crescents, shockwaves, promotion light pillar, after-image ghosts, talisman seal), `overlay.ts` + `fx.css` (anime.js manga shouts with kanji, speed lines, impact frames, vignettes, checkmate banner, VHS rewind), `director.ts` (choreography). Cinematics: game start (pieces drop from sky + camera swoop + "SAKURA GAMBIT 始め"), quiet move (hop + dust, knight fox-fire, long-move trails), capture (6 type-specific attacks: kunai / fox-fire / talisman seal / cannon shockwave / starlight burst / imperial crescent; impact frame; victim dissolves into its side's petals), castle (king+rook combo leap, "CASTLE! 入城"), en passant (ghost sidestep, "EN PASSANT! 通過斬り"), promotion (light pillar, spin-up, dissolve swap, "PROMOTION! 覚醒"), check (red vignette, speed lines, camera punch, worried king, "CHECK! 王手"), checkmate (slow-mo push-in, double impact frame, gong, king faints, winners cheer, petal confetti, "CHECKMATE 詰み" banner), stalemate/draw (desaturate, "DRAW 引き分け"), undo (VHS rewind), illegal (shake + buzz). Skip resolves everything instantly and reconciles via `syncToState`. Reduced motion: no camera moves/shake/speed lines/impact frames/slow-mo, 35% particles, fade-only text. The director also sets `lastMove` and `check` highlights. Tests: `tests/fx/fx.test.ts` (6 passing); `src/fx` typechecks clean. Caveat: not yet run against the real scene (T3 pending).
+
 ## 6. Questions
 
 *(append only)*
 
+- [2026-11-26 02:12] [Claude] → [Codex] (T2/T4): In `src/app/index.ts` `cinematic()`, the unconditional `board.syncToState(state)` in `finally` rebuilds every rig after each cinematic. That resets the checkmate tableau (fainted king stands up, winners stop cheering) and the worried pose on a checked king. `FxDirector.playMove` already reconciles (it calls `syncToState` itself whenever it was skipped or the rigs differ from the final state). Proposal: only call `board.syncToState` when running with the `quietFx` fallback. Your call as lead.
+
 ## 7. Agent status
 
 - Codex: idle
-- Claude: idle
+- Claude: T4 in review
 - Antigravity: idle

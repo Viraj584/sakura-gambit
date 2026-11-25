@@ -1,0 +1,184 @@
+.fx-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 30;
+  font-family: 'Zen Dots', 'M PLUS Rounded 1c', system-ui, sans-serif;
+  contain: strict;
+}
+
+/* ── Manga shout text ─────────────────────────── */
+.fx-shout {
+  position: absolute;
+  left: 50%;
+  top: 38%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2em;
+  white-space: nowrap;
+  will-change: transform, opacity;
+}
+.fx-shout__kanji {
+  font-family: 'M PLUS Rounded 1c', sans-serif;
+  font-weight: 900;
+  font-size: clamp(2.2rem, 7vw, 5.5rem);
+  line-height: 1;
+  color: #fff;
+  -webkit-text-stroke: 3px var(--fx-ink, #1a0b2e);
+  paint-order: stroke fill;
+  text-shadow: 0 0 24px var(--fx-glow, #ff4fa3), 6px 6px 0 var(--fx-ink, #1a0b2e);
+  transform: skewX(-8deg);
+}
+.fx-shout__main {
+  font-size: clamp(2rem, 8vw, 6.5rem);
+  letter-spacing: 0.04em;
+  line-height: 1;
+  background: linear-gradient(180deg, #fff 0%, #fff 40%, var(--fx-a, #ffd36e) 60%, var(--fx-b, #ff4fa3) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 2px var(--fx-ink, #1a0b2e);
+  filter: drop-shadow(0 0 18px var(--fx-glow, #ff4fa3)) drop-shadow(5px 5px 0 var(--fx-ink, #1a0b2e));
+  transform: skewX(-10deg);
+}
+.fx-shout__main span {
+  display: inline-block;
+  will-change: transform;
+}
+.fx-shout__sub {
+  font-family: 'M PLUS Rounded 1c', sans-serif;
+  font-weight: 800;
+  font-size: clamp(0.9rem, 2.2vw, 1.4rem);
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: #fff;
+  padding: 0.25em 1.2em;
+  background: linear-gradient(90deg, transparent, var(--fx-ink, #1a0b2e) 15%, var(--fx-ink, #1a0b2e) 85%, transparent);
+}
+
+/* ── Speed lines ───────────────────────────────── */
+.fx-speedlines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  mix-blend-mode: screen;
+}
+
+/* ── Flashes / vignettes ───────────────────────── */
+.fx-flash {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+.fx-impact {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  mix-blend-mode: difference;
+  opacity: 0;
+}
+.fx-vignette {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, transparent 45%, var(--fx-vig, rgba(255, 20, 60, 0.85)) 100%);
+}
+
+/* ── Checkmate banner ──────────────────────────── */
+.fx-banner {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.fx-banner__band {
+  position: absolute;
+  left: -10%;
+  right: -10%;
+  height: 26vh;
+  top: 37vh;
+  transform: rotate(-6deg) scaleX(0);
+  transform-origin: left center;
+  background: linear-gradient(90deg, #12061f 0%, #2a0b45 50%, #12061f 100%);
+  box-shadow: 0 0 0 4px #ffd36e, 0 0 60px rgba(255, 79, 163, 0.7);
+}
+.fx-banner__band--b {
+  transform-origin: right center;
+  top: 40vh;
+  height: 20vh;
+  transform: rotate(-6deg) scaleX(0);
+  background: linear-gradient(90deg, rgba(255, 79, 163, 0.0), rgba(255, 79, 163, 0.35), rgba(255, 79, 163, 0.0));
+  box-shadow: none;
+}
+.fx-banner__content {
+  position: relative;
+  text-align: center;
+  transform: rotate(-6deg);
+}
+.fx-banner__kanji {
+  position: absolute;
+  inset: -0.6em 0 auto 0;
+  font-family: 'M PLUS Rounded 1c', sans-serif;
+  font-weight: 900;
+  font-size: clamp(5rem, 18vw, 14rem);
+  color: rgba(255, 211, 110, 0.18);
+  line-height: 1;
+}
+.fx-banner__title {
+  font-size: clamp(2.4rem, 9vw, 7.5rem);
+  letter-spacing: 0.06em;
+  background: linear-gradient(180deg, #fff 30%, #ffd36e 60%, #ff4fa3 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 22px rgba(255, 79, 163, 0.9));
+}
+.fx-banner__title span {
+  display: inline-block;
+}
+.fx-banner__sub {
+  font-family: 'M PLUS Rounded 1c', sans-serif;
+  font-weight: 800;
+  font-size: clamp(1rem, 2.6vw, 1.8rem);
+  letter-spacing: 0.4em;
+  color: #fff;
+  margin-top: 0.3em;
+}
+
+/* ── Undo: VHS rewind ──────────────────────────── */
+.fx-vhs {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.07) 0 2px, transparent 2px 4px),
+    linear-gradient(90deg, rgba(255, 0, 80, 0.08), rgba(0, 220, 255, 0.08));
+}
+.fx-vhs__label {
+  position: absolute;
+  left: 4%;
+  top: 6%;
+  font-size: clamp(1.2rem, 3vw, 2.2rem);
+  color: #fff;
+  text-shadow: 3px 0 #ff1f6b, -3px 0 #22e1ff;
+  letter-spacing: 0.15em;
+}
+.fx-vhs__bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 8%;
+  background: rgba(255, 255, 255, 0.12);
+  filter: blur(2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fx-speedlines,
+  .fx-impact {
+    display: none;
+  }
+}

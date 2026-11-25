@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "command(npm run typecheck)", "command(npm run typecheck *)", "command(npm test)", "command(npm test *)",
+      "command(npx tsc *)", "command(npx vitest *)", "command(npm run build)",
+      "command(ls *)", "command(cat *)", "command(grep *)", "command(head *)", "command(tail *)", "command(wc *)", "command(find *)", "command(git status*)", "command(git diff*)"
+    ]
+  }
+}
