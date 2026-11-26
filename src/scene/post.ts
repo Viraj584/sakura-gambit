@@ -84,7 +84,7 @@ const AnimePostShader = {
 };
 
 const BASE_VIGNETTE = 0.16;
-const DEFAULT_BLOOM = 0.38;
+const DEFAULT_BLOOM = 0.22;
 
 export function createPostPipeline(
   renderer: THREE.WebGLRenderer,
@@ -109,7 +109,7 @@ export function createPostPipeline(
 
   const composer = new EffectComposer(renderer, target);
   const renderPass = new RenderPass(scene, camera);
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), DEFAULT_BLOOM, 0.42, 0.76);
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), DEFAULT_BLOOM, 0.42, 1.45);
   const outputPass = new OutputPass();
   const finalPass = new ShaderPass(AnimePostShader);
 

@@ -51,7 +51,7 @@ export function mountApp() {
     }
     board = scene ?? flatBoard(el('board'));
     const createFx = directors['../fx/index.ts']?.createFxDirector;
-    fx = scene && createFx ? createFx(scene,el('effects')) : quietFx(el('effects'));
+    fx = scene && createFx ? createFx(scene,el('effects')) : quietFx(board,el('effects'));
     fx.setSound(sound);
     fx.setReducedMotion(reduced);
     board.onSquareClick(select);
@@ -112,7 +112,7 @@ export function mountApp() {
     btn('inspect').onclick = () => dialog.close();
   }
   function clearSelection() {
-    if (selected) void scene?.getRig(selected)?.setPose('idle');
+    if (selected) void scene?.getRig(selected)?.setPose(engine.getState().checkSquare === selected ? 'worried' : 'idle');
     selected = null;
   }
   async function cinematic(play: () => Promise<void>) {
@@ -122,9 +122,11 @@ export function mountApp() {
     btn('skip').hidden = false;
     for (const id of ['undo','restart','flip','auto']) btn(id).disabled = true;
     try { await play(); }
-    finally {
+    catch (error) {
+      console.error('Cinematic interrupted',error);
+      board.syncToState(engine.getState());
+    } finally {
       const state = engine.getState();
-      board.syncToState(state);
       try {
         if (auto && facing !== state.turn) {
           facing = state.turn;
@@ -182,7 +184,6 @@ export function mountApp() {
     clearSelection();
     facing = 'w';
     const state = engine.getState();
-    board.syncToState(state);
     render();
     await cinematic(async () => { await board.setPerspective('w',false); await fx.playGameStart(state); });
   }

@@ -51,7 +51,7 @@ export const createBoardScene: CreateBoardScene = (initialQuality: SceneQuality)
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
   renderer.shadowMap.enabled = quality.tier === 'high';
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.tier === 'high' ? 2 : 1.5));
   renderer.domElement.style.width = '100%';
   renderer.domElement.style.height = '100%';

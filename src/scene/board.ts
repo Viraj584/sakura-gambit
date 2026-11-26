@@ -322,7 +322,7 @@ export function createBoard(gradientMap: THREE.DataTexture): BoardController {
   textures.push(lightTex, darkTex);
 
   const lightMat = new THREE.MeshToonMaterial({
-    color: 0xffffff,
+    color: 0xe0d5d4,
     map: lightTex,
     gradientMap,
   });

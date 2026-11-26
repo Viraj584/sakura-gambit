@@ -46,7 +46,13 @@ export function flatBoard(host: HTMLElement): PlayBoard {
   };
 }
 
-export function quietFx(overlay: HTMLElement): FxDirector {
-  return { overlay, async playMove() {}, async playGameStart() {}, async playUndo() {},
+export function quietFx(board: PlayBoard, overlay: HTMLElement): FxDirector {
+  return { overlay,
+    async playMove(events) {
+      const last = events.at(-1);
+      if (last) board.syncToState(last.state);
+    },
+    async playGameStart(state) { board.syncToState(state); },
+    async playUndo(event) { board.syncToState(event.state); },
     playIllegal() {}, skip() {}, setReducedMotion() {}, setSound() {}, dispose() {} };
 }

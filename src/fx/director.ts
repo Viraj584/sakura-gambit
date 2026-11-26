@@ -172,7 +172,6 @@ export class Director implements FxDirector {
     await this.ui.vhs(this.reduced ? 0.4 : 0.75);
     this.scene.setPost({ aberration: 0, saturation: 1 });
     this.worried = null;
-    this.scene.syncToState(e.state);
     const last = e.state.history[e.state.history.length - 1];
     this.end(e.state, last, true);
   }
@@ -534,7 +533,18 @@ export class Director implements FxDirector {
     this.scene.setPost({ aberration: 0, flash: 0, ...(state.status === 'playing' ? { saturation: 1, vignette: 0 } : {}) });
     if (forceSync || skipped || !this.consistent(state)) {
       this.scene.syncToState(state);
-      if (skipped && state.status === 'checkmate' && state.checkSquare) this.scene.getRig(state.checkSquare)?.setPose('faint');
+      if (state.status === 'checkmate' && state.checkSquare) {
+        const target = this.scene.squareToWorld(state.checkSquare);
+        for (const { sq, piece } of this.occupied(state)) {
+          const rig = this.scene.getRig(sq);
+          if (piece.color === state.winner) {
+            rig?.faceTowards(target);
+            void rig?.setPose('victory');
+          } else {
+            void rig?.setPose(sq === state.checkSquare ? 'faint' : 'worried');
+          }
+        }
+      }
     }
     if (last) this.scene.setHighlights('lastMove', [last.from, last.to]);
     else this.scene.clearHighlights('lastMove');
