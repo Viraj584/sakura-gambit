@@ -114,6 +114,23 @@ describe('Director skip integration', () => {
     expect(h.rigs.get('a8')!.type).toBe('q');
   });
 
+  it('skip on the first en passant ghost (axb6#): silent completion, pawn on b6, b5 empty, king dead', async () => {
+    const h = harness('k7/2K5/8/Pp6/8/8/8/R7 w - b6 0 2');
+    const events = h.engine.move('a5', 'b6')!;
+    expect(events.map((e) => e.kind)).toEqual(['move', 'enPassant', 'checkmate']);
+    const run = h.director.playMove(events);
+    for (let i = 0; i < 100 && !h.effects.includes('shapes.ghost'); i++) await h.frames(16);
+    expect(h.effects).toContain('shapes.ghost');
+    h.director.skip();
+    const mark = h.effects.length;
+    await within(run, 1500, 'playMove');
+    expect(h.effects.slice(mark)).toEqual([]);
+    expect(h.rigs.get('b6')?.type).toBe('p');
+    expect(h.rigs.get('b6')?.color).toBe('w');
+    expect(h.rigs.has('b5')).toBe(false);
+    expect(h.rigs.get('a8')!.poses.at(-1)).toBe('death');
+  });
+
   it('skip during the checkmate strike wind-up stops impact effects', async () => {
     const h = harness('6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1');
     const run = h.director.playMove(h.engine.move('a1', 'a8')!);

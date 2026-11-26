@@ -8,6 +8,7 @@ import { Particles, Shape } from './particles';
 import { Shapes } from './shapes';
 import { Overlay, SHOUT, type ShoutStyle } from './overlay';
 import { Duels, applyMateTableau } from './duel';
+import { gateParticles, gateScene, gateSfx, gateShapes } from './gate';
 
 type Ev<K extends GameEvent['kind']> = Extract<GameEvent, { kind: K }>;
 
@@ -42,13 +43,16 @@ export class Director implements FxDirector {
     deps: Partial<{ ui: Overlay; particles: Particles; shapes: Shapes; sfx: SfxSynth; clock: FxClock }> = {},
   ) {
     if (deps.clock) this.clock = deps.clock;
-    if (deps.sfx) this.sfx = deps.sfx;
+    // Every presentation side effect is gated on skip (see gate.ts).
+    const skipping = () => this.clock.isSkipping;
+    this.scene = gateScene(scene, skipping);
+    this.sfx = gateSfx(deps.sfx ?? this.sfx, skipping);
     this.ui = deps.ui ?? new Overlay(overlayParent);
     this.overlay = this.ui.root;
-    this.particles = deps.particles ?? new Particles(scene.fxLayer);
-    this.shapes = deps.shapes ?? new Shapes(scene.fxLayer, this.clock, scene.camera);
+    this.particles = gateParticles(deps.particles ?? new Particles(scene.fxLayer), skipping);
+    this.shapes = gateShapes(deps.shapes ?? new Shapes(scene.fxLayer, this.clock, scene.camera), skipping);
     this.duels = new Duels({
-      scene,
+      scene: this.scene,
       clock: this.clock,
       sfx: this.sfx,
       particles: this.particles,
@@ -295,12 +299,14 @@ export class Director implements FxDirector {
     // Ghost sidestep: after-images flicker from the pawn toward the victim.
     if (pawn && !this.reduced) {
       pawn.faceTowards(this.scene.squareToWorld(victimSq));
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 4 && !this.clock.isSkipping; i++) {
         void this.shapes.ghost(pawn.root, i % 2 ? '#5ff3ff' : pal.main, 0.5, 0.6 - i * 0.1);
         await this.clock.wait(0.05);
       }
     }
+    if (this.clock.isSkipping) return;
     await this.capture({ ...m, capturedSquare: victimSq });
+    if (this.clock.isSkipping) return;
     // capture() doesn't move the attacker for en passant (victim square ≠ destination).
     if (this.scene.getRig(m.from)) {
       if (pawn && !this.reduced) void this.trail(m.from, '#5ff3ff', 0.3);
