@@ -233,9 +233,10 @@ export function mountApp() {
   arena.addEventListener('pointerdown',() => { skipGesture = locked; },true);
   arena.addEventListener('click',e => {
     // A scene may commit its move on pointerup, before this gesture's click.
-    if (locked && (skipGesture || e.detail === 0)) {
+    // Consume a press begun during playback even if the duel ended before release.
+    if (skipGesture || (locked && e.detail === 0)) {
       e.stopPropagation();
-      fx.skip();
+      if (locked) fx.skip();
     }
     skipGesture = false;
   },true);
