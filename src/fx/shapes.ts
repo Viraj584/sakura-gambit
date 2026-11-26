@@ -125,7 +125,18 @@ export class Shapes {
   /** Spawns a fading additive copy of an object at its current transform (after-image). */
   async ghost(source: THREE.Object3D, color: THREE.ColorRepresentation, duration = 0.45, startOpacity = 0.55): Promise<void> {
     source.updateWorldMatrix(true, true);
-    const clone = source.clone(true);
+    // Object3D.clone JSON-copies userData; rigs keep circular refs there, so stash it during the copy.
+    const stash = new Map<THREE.Object3D, Record<string, unknown>>();
+    source.traverse((o) => {
+      stash.set(o, o.userData);
+      o.userData = {};
+    });
+    let clone: THREE.Object3D;
+    try {
+      clone = source.clone(true);
+    } finally {
+      for (const [o, d] of stash) o.userData = d;
+    }
     const mats: THREE.MeshBasicMaterial[] = [];
     clone.traverse((o) => {
       const mesh = o as THREE.Mesh;

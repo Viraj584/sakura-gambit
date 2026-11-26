@@ -1,0 +1,14 @@
+import { chromium } from 'playwright-core';
+import { createServer } from 'vite';
+const [fen, from, to, promo, waitMs, name] = process.argv.slice(2);
+const server = await createServer({ server: { port: 5197, strictPort: true }, logLevel: 'error' });
+await server.listen();
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const page = await browser.newPage({ viewport: { width: 1280, height: 760 } });
+await page.goto('http://localhost:5197/dev/harness.html');
+await page.waitForFunction(() => window.ready, null, { timeout: 30000 });
+await page.evaluate(async (f) => { await window.h.start(f); }, fen);
+await page.evaluate(([a, b, c]) => window.h.play(a, b, c || undefined), [from, to, promo]);
+await page.waitForTimeout(Number(waitMs));
+await page.screenshot({ path: `dev/shots/${name}.png` });
+await browser.close(); await server.close();

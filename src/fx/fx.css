@@ -36,17 +36,21 @@
   font-size: clamp(2rem, 8vw, 6.5rem);
   letter-spacing: 0.04em;
   line-height: 1;
-  background: linear-gradient(180deg, #fff 0%, #fff 40%, var(--fx-a, #ffd36e) 60%, var(--fx-b, #ff4fa3) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
   color: transparent;
   -webkit-text-stroke: 2px var(--fx-ink, #1a0b2e);
   filter: drop-shadow(0 0 18px var(--fx-glow, #ff4fa3)) drop-shadow(5px 5px 0 var(--fx-ink, #1a0b2e));
   transform: skewX(-10deg);
 }
-.fx-shout__main span {
+.fx-banner .fx-banner__title span { background-image: linear-gradient(180deg, #fff 30%, #ffd36e 60%, #ff4fa3 100%); }
+.fx-shout__main span,
+.fx-banner__title span {
   display: inline-block;
   will-change: transform;
+  /* Gradient lives on each letter: background-clip:text doesn't reach transformed inline-block children. */
+  background: linear-gradient(180deg, #fff 0%, #fff 40%, var(--fx-a, #ffd36e) 60%, var(--fx-b, #ff4fa3) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 .fx-shout__sub {
   font-family: 'M PLUS Rounded 1c', sans-serif;
@@ -131,14 +135,8 @@
 .fx-banner__title {
   font-size: clamp(2.4rem, 9vw, 7.5rem);
   letter-spacing: 0.06em;
-  background: linear-gradient(180deg, #fff 30%, #ffd36e 60%, #ff4fa3 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
   color: transparent;
   filter: drop-shadow(0 0 22px rgba(255, 79, 163, 0.9));
-}
-.fx-banner__title span {
-  display: inline-block;
 }
 .fx-banner__sub {
   font-family: 'M PLUS Rounded 1c', sans-serif;

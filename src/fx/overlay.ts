@@ -1,4 +1,4 @@
-import { animate, createTimeline, stagger } from 'animejs';
+import { animate, createTimeline, stagger, steps } from 'animejs';
 import './fx.css';
 
 export interface ShoutStyle {
@@ -164,7 +164,7 @@ export class Overlay {
   impactFrame(): Promise<void> {
     if (this.reduced) return Promise.resolve();
     const node = this.el('fx-impact');
-    const a = animate(node, { opacity: [1, 1, 0], duration: 140, ease: 'steps(3)' });
+    const a = animate(node, { opacity: [1, 1, 0], duration: 140, ease: steps(3) });
     return this.track(a, () => node.remove());
   }
 

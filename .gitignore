@@ -3,3 +3,5 @@ dist
 *.log
 .agents/logs
 dist-single
+dev/shots
+dev/smoke.log

@@ -59,7 +59,7 @@ export class Director implements FxDirector {
       this.clock.update(now);
       this.particles.update(dt, elapsed);
     });
-    const setH = () => this.particles.setViewportHeight(overlayParent.clientHeight || window.innerHeight);
+    const setH = () => this.particles.setViewportHeight(overlayParent.clientHeight || window.innerHeight, scene.camera.fov);
     setH();
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObs = new ResizeObserver(setH);

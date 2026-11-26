@@ -1,0 +1,12 @@
+import { chromium } from 'playwright-core';
+import { createServer } from 'vite';
+const server = await createServer({ server: { port: 5198, strictPort: true }, logLevel: 'error' });
+await server.listen();
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const page = await browser.newPage({ viewport: { width: 1280, height: 760 } });
+page.on('pageerror', (e) => console.log('pageerror', e.message));
+await page.goto('http://localhost:5198/' + (process.argv[2] || 'scene-preview.html'));
+await page.waitForTimeout(Number(process.argv[3] || 8000));
+await page.screenshot({ path: 'dev/shots/' + (process.argv[4] || 'preview') + '.png' });
+if (process.argv[5]) console.log(await page.evaluate(process.argv[5]));
+await browser.close(); await server.close();

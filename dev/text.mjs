@@ -1,0 +1,12 @@
+import { chromium } from 'playwright-core';
+import { createServer } from 'vite';
+const server = await createServer({ server: { port: 5196, strictPort: true }, logLevel: 'error' });
+await server.listen();
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1280, height: 600 } });
+await page.goto('http://localhost:5196/dev/text.html');
+await page.waitForFunction(() => window.ready);
+await page.evaluate(() => { window.o.shout('PROMOTION!', { kanji: '覚醒', sub: 'Pawn → Queen', style: window.S.gold, hold: 5, top: '30%' }); window.o.banner('CHECKMATE', { kanji: '詰み', sub: 'DAWN WINS', hold: 5 }); });
+await page.waitForTimeout(1600);
+await page.screenshot({ path: 'dev/shots/text.png' });
+await browser.close(); await server.close();

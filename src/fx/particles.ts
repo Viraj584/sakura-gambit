@@ -90,7 +90,7 @@ const vert = /* glsl */ `
   void main() {
     vColor = aColor; vAlpha = aAlpha; vShape = aShape; vRot = aRot;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = aSize * uScale / max(0.1, -mv.z);
+    gl_PointSize = min(256.0, aSize * uScale / max(0.1, -mv.z));
     gl_Position = projectionMatrix * mv;
   }
 `;
@@ -176,8 +176,9 @@ export class ParticlePool {
     this.points.renderOrder = 10;
   }
 
-  setViewportHeight(px: number): void {
-    this.mat.uniforms.uScale.value = px * 0.5;
+  /** World-unit sizing: pixels per world unit at distance 1 for a perspective camera. */
+  setViewportHeight(px: number, fovDeg = 45): void {
+    this.mat.uniforms.uScale.value = px / (2 * Math.tan(THREE.MathUtils.degToRad(fovDeg) / 2));
   }
 
   emit(o: EmitOptions): void {
@@ -243,7 +244,7 @@ export class ParticlePool {
       this.rot[i] += this.spin[i] * dt;
       const k = this.life[i] / this.maxLife[i];
       this.alpha[i] = Math.min(1, k * 2.5);
-      this.size[i] = this.baseSize[i] * (this.shape[i] === Shape.spark ? k : 0.6 + 0.4 * k) * 100;
+      this.size[i] = this.baseSize[i] * (this.shape[i] === Shape.spark ? k : 0.6 + 0.4 * k);
     }
     this.live = alive;
     for (const name of ['position', 'aColor', 'aAlpha', 'aSize', 'aShape', 'aRot']) {
@@ -287,9 +288,9 @@ export class Particles {
     this.glow.density = this.solid.density = d;
   }
 
-  setViewportHeight(px: number): void {
-    this.glow.setViewportHeight(px);
-    this.solid.setViewportHeight(px);
+  setViewportHeight(px: number, fovDeg?: number): void {
+    this.glow.setViewportHeight(px, fovDeg);
+    this.solid.setViewportHeight(px, fovDeg);
   }
 
   update(dt: number, t: number): void {
