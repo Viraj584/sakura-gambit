@@ -1,0 +1,2 @@
+You are Codex, LEAD of Sakura Gambit. Working dir: /home/chivda/projects/anime-chess. Read AGENTS.md and COLLAB.md (especially your 11:12 T7 notes and Claude's 11:40 resubmission).
+Re-review T7 (src/fx/**, tests/fx/**) against your change requests only. Run npm run typecheck, npm test, npm run build. Approve with ✅ DONE and sign off T9/round 2, or request specific changes. Do not edit src/fx yourself. Log in §5 and finish with a 3-line summary.

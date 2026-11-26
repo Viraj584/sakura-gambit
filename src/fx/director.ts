@@ -35,11 +35,18 @@ export class Director implements FxDirector {
   private resizeObs?: ResizeObserver;
   private disposed = false;
 
-  constructor(private scene: BoardScene, overlayParent: HTMLElement) {
-    this.ui = new Overlay(overlayParent);
+  constructor(
+    private scene: BoardScene,
+    overlayParent: HTMLElement,
+    /** Test seam: substitute DOM/WebGL-backed collaborators. */
+    deps: Partial<{ ui: Overlay; particles: Particles; shapes: Shapes; sfx: SfxSynth; clock: FxClock }> = {},
+  ) {
+    if (deps.clock) this.clock = deps.clock;
+    if (deps.sfx) this.sfx = deps.sfx;
+    this.ui = deps.ui ?? new Overlay(overlayParent);
     this.overlay = this.ui.root;
-    this.particles = new Particles(scene.fxLayer);
-    this.shapes = new Shapes(scene.fxLayer, this.clock, scene.camera);
+    this.particles = deps.particles ?? new Particles(scene.fxLayer);
+    this.shapes = deps.shapes ?? new Shapes(scene.fxLayer, this.clock, scene.camera);
     this.duels = new Duels({
       scene,
       clock: this.clock,
@@ -222,7 +229,7 @@ export class Director implements FxDirector {
     await this.clock.guard(this.scene.animateRigTo(m.from, m.to, { duration: this.dur(0.35 + dist * 0.04), arc }));
     this.sfx.play('move');
     this.puff(this.scene.squareToWorld(m.to), ['#f3e6ff', '#ffe0ef', SIDE[m.color].light], 10);
-    this.turnBack(rig, yaw);
+    await this.turnBack(rig, yaw);
     if (m.piece === 'n' && !this.reduced) {
       this.sfx.play('foxfire');
       this.particles.emit({ at: this.scene.squareToWorld(m.to).add(new THREE.Vector3(0, 0.4, 0)), count: 18, shape: Shape.circle, colors: ['#4fd8ff', '#a8f0ff'], speed: [0.3, 0.8], bias: new THREE.Vector3(0, 1.2, 0), gravity: -0.5, life: [0.5, 1], size: [0.12, 0.22] });
@@ -273,8 +280,10 @@ export class Director implements FxDirector {
     await shout;
     kingNow?.setPose('idle');
     rookNow?.setPose('idle');
-    if (kingNow && kingYaw !== undefined) this.turnBack(kingNow, kingYaw);
-    if (rookNow && rookYaw !== undefined) this.turnBack(rookNow, rookYaw);
+    await Promise.all([
+      kingNow && kingYaw !== undefined ? this.turnBack(kingNow, kingYaw) : undefined,
+      rookNow && rookYaw !== undefined ? this.turnBack(rookNow, rookYaw) : undefined,
+    ]);
   }
 
   private async enPassant(m: MoveInfo): Promise<void> {
@@ -420,10 +429,10 @@ export class Director implements FxDirector {
   }
 
   /** Ease a retained rig back to its pre-cinematic facing (ADR-6). */
-  private turnBack(rig: PieceRig, yaw: number): void {
+  private turnBack(rig: PieceRig, yaw: number): Promise<void> {
     const from = rig.root.rotation.y;
     const delta = Math.atan2(Math.sin(yaw - from), Math.cos(yaw - from));
-    void this.clock.tween(this.reduced ? 0 : 0.25, (p) => {
+    return this.clock.tween(this.reduced ? 0 : 0.25, (p) => {
       rig.root.rotation.y = from + delta * p;
     });
   }

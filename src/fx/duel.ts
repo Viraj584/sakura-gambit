@@ -84,7 +84,7 @@ export class Duels {
 
   /** Glowing streak following the weapon tip while a swing plays. */
   private weaponTrail(rig: PieceRig, color: string, seconds: number): void {
-    if (this.k.reduced()) return;
+    if (this.k.reduced() || this.k.clock.isSkipping) return;
     void this.k.clock.tween(seconds, () => {
       this.k.particles.emit({ at: this.tipOrChest(rig), count: 2, shape: Shape.circle, colors: [color, '#ffffff'], speed: [0, 0.15], drag: 6, life: [0.12, 0.22], size: [0.1, 0.16] });
     }, ease.linear);
@@ -93,6 +93,7 @@ export class Duels {
   /** Steel-on-steel contact: sparks, ring, small shake. */
   private clash(at: THREE.Vector3, color: string, big = false): void {
     const { sfx, particles, scene } = this.k;
+    if (this.k.clock.isSkipping) return;
     sfx.play('clash');
     particles.emit({ at, count: big ? 60 : 30, shape: Shape.spark, colors: ['#ffffff', '#ffe08a', color], speed: [3, big ? 8 : 6], drag: 3, gravity: 3, life: [0.2, 0.45], size: [0.3, 0.5] });
     particles.emit({ at, count: 8, shape: Shape.star, colors: ['#ffffff'], speed: [0.2, 0.6], life: [0.1, 0.2], size: [0.3, 0.5] });
@@ -105,6 +106,7 @@ export class Duels {
 
   /** Kill hit: crimson petals + ink spray in the victim's clan colours. */
   private wound(victim: PieceRig, from: THREE.Vector3): void {
+    if (this.k.clock.isSkipping) return;
     const at = this.chest(victim);
     const away = at.clone().sub(from).setY(0).normalize().multiplyScalar(2.2).setY(0.8);
     const pet = CLAN[victim.color].petals;
@@ -152,6 +154,7 @@ export class Duels {
       if (major) void ui.shout('DUEL', { kanji: '決闘', style: m.color === 'w' ? SHOUT.danger : SHOUT.dusk, hold: 0.35, top: '20%' });
     }
     await clock.wait(this.k.dur(0.4));
+    if (clock.isSkipping) return; // director reconciliation applies the final state
 
     // 2. Approach (melee pieces close the distance; the archer stays put)
     const meet = meetPoint(aHome, dHome, 0.55);
@@ -167,15 +170,20 @@ export class Duels {
       void A.setPose('guard');
     }
 
+    if (clock.isSkipping) return;
+
     // 3. Exchange of blows (defender attacks first: the attacker earns the win)
-    for (let r = 0; r < rounds; r++) {
+    for (let r = 0; r < rounds && !clock.isSkipping; r++) {
       await this.exchange(D, A, CLAN[D.color].steel);
       await this.exchange(A, D, clan.steel);
       if (r === rounds - 1 && rounds > 1) await this.bind(A, D, clan.glow);
     }
 
+    if (clock.isSkipping) return;
+
     // 4. Finisher by attacker type
     await this.finisher(A, D, clan.glow);
+    if (clock.isSkipping) return;
 
     // 5. Death
     A.setAura(null);
@@ -212,6 +220,7 @@ export class Duels {
     void this.pose(atk, 'strike', 0.5);
     this.weaponTrail(atk, steel, 0.3);
     await clock.wait(0.17);
+    if (clock.isSkipping) return;
     void this.pose(def, 'parry', 0.4);
     const contact = this.chest(atk).lerp(this.chest(def), 0.5).add(new THREE.Vector3(0, 0.15, 0));
     this.clash(contact, steel);
@@ -241,6 +250,7 @@ export class Duels {
       }
     }, ease.linear);
     this.k.setSlowMo(1);
+    if (clock.isSkipping) return;
     this.clash(mid.clone().setY(mid.y + CHEST + 0.15), glow, true);
     await Promise.all([this.moveRoot(A, a0, 0.18, ease.outCubic), this.moveRoot(D, d0, 0.18, ease.outCubic)]);
   }
@@ -292,7 +302,7 @@ export class Duels {
       case 'r': {
         // Yagura archer volley: two arrows parried, the third lands
         const from = this.tipOrChest(A).add(new THREE.Vector3(0, 0.4, 0));
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < 3 && !clock.isSkipping; i++) {
           sfx.play('arrow');
           const target = this.chest(D).add(new THREE.Vector3((Math.random() - 0.5) * 0.15, 0.1, 0));
           await shapes.arrow(from, target, this.k.dur(0.3), 0.5);
@@ -306,7 +316,7 @@ export class Duels {
       }
       case 'q': {
         // Onna-musha flurry: three rapid cuts
-        for (let i = 0; i < (reduced ? 1 : 3); i++) {
+        for (let i = 0; i < (reduced ? 1 : 3) && !clock.isSkipping; i++) {
           sfx.play(i === 2 ? 'kiai' : 'slash');
           void this.pose(A, 'strike', 0.3);
           this.weaponTrail(A, glow, 0.15);
@@ -339,6 +349,7 @@ export class Duels {
       }
     }
 
+    if (clock.isSkipping) return;
     // The killing blow lands.
     if (!reduced) void ui.impactFrame();
     this.wound(D, A.root.position);
@@ -478,11 +489,13 @@ export class Duels {
       void this.pose(M, 'strike', 0.6);
       this.weaponTrail(M, win.accent, 0.4);
       await clock.wait(0.18);
-      if (!reduced && !skipped()) {
+      if (skipped()) return;
+      if (!reduced) {
         await ui.impactFrame();
         await clock.wait(0.05);
         await ui.impactFrame();
       }
+      if (skipped()) return;
       void shapes.slash(this.chest(king), win.accent, 1.3, -0.5);
       void shapes.slash(this.chest(king), '#ffffff', 1.15, 1.1);
       sfx.play('mate');
