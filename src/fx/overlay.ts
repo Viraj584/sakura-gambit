@@ -26,6 +26,8 @@ type Cancelable = { cancel: () => unknown };
 export class Overlay {
   readonly root: HTMLElement;
   reduced = false;
+  /** While muted (after skip), new effects resolve immediately and leave nothing on screen. */
+  muted = false;
   private anims = new Set<Cancelable>();
   private pending = new Set<() => void>();
   private rafs = new Set<number>();
@@ -48,6 +50,11 @@ export class Overlay {
 
   /** Track an anime.js animation/timeline; resolves on completion or clear(). */
   private track(a: Cancelable & { then: (cb: () => void) => unknown }, cleanup?: () => void): Promise<void> {
+    if (this.muted) {
+      a.cancel();
+      cleanup?.();
+      return Promise.resolve();
+    }
     this.anims.add(a);
     return new Promise((resolve) => {
       const done = () => {
@@ -104,7 +111,7 @@ export class Overlay {
 
   /** Radial anime speed lines converging on a screen point (0..1 coords). */
   speedLines(seconds: number, color = 'rgba(255,255,255,0.9)', focus = { x: 0.5, y: 0.5 }): Promise<void> {
-    if (this.reduced) return Promise.resolve();
+    if (this.reduced || this.muted) return Promise.resolve();
     const c = document.createElement('canvas');
     c.className = 'fx-speedlines';
     this.root.appendChild(c);

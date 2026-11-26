@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import type {
-  BoardScene, Color, FxDirector, GameEvent, GameState, MoveInfo, Piece, PieceType, Square,
+  BoardScene, Color, FxDirector, PieceRig, GameEvent, GameState, MoveInfo, Piece, PieceType, Square,
 } from '../contracts';
 import { FxClock, ease } from './clock';
 import { SfxSynth } from './audio';
 import { Particles, Shape } from './particles';
 import { Shapes } from './shapes';
 import { Overlay, SHOUT, type ShoutStyle } from './overlay';
-import { Duels } from './duel';
+import { Duels, applyMateTableau } from './duel';
 
 type Ev<K extends GameEvent['kind']> = Extract<GameEvent, { kind: K }>;
 
@@ -87,6 +87,7 @@ export class Director implements FxDirector {
 
   skip(): void {
     this.clock.skip();
+    this.ui.muted = true;
     this.ui.clear();
     this.scene.setTimeScale(1);
     this.clock.timeScale = 1;
@@ -152,7 +153,8 @@ export class Director implements FxDirector {
       else if (capture) await this.capture(m);
       else await this.quietMove(m);
 
-      if (promo) await this.promote(m);
+      if (promo && !this.clock.isSkipping) await this.promote(m);
+      if (this.clock.isSkipping) return;
 
       const mate = events.find((e): e is Ev<'checkmate'> => e.kind === 'checkmate');
       const check = events.find((e): e is Ev<'check'> => e.kind === 'check');
@@ -209,6 +211,7 @@ export class Director implements FxDirector {
   private async quietMove(m: MoveInfo): Promise<void> {
     const rig = this.scene.getRig(m.from);
     if (!rig) return;
+    const yaw = rig.root.rotation.y;
     rig.faceTowards(this.scene.squareToWorld(m.to));
     const dist = squareDistance(m.from, m.to);
     const arc = m.piece === 'n' ? 1.3 : m.flags.doublePush ? 0.8 : 0.35 + dist * 0.08;
@@ -219,6 +222,7 @@ export class Director implements FxDirector {
     await this.clock.guard(this.scene.animateRigTo(m.from, m.to, { duration: this.dur(0.35 + dist * 0.04), arc }));
     this.sfx.play('move');
     this.puff(this.scene.squareToWorld(m.to), ['#f3e6ff', '#ffe0ef', SIDE[m.color].light], 10);
+    this.turnBack(rig, yaw);
     if (m.piece === 'n' && !this.reduced) {
       this.sfx.play('foxfire');
       this.particles.emit({ at: this.scene.squareToWorld(m.to).add(new THREE.Vector3(0, 0.4, 0)), count: 18, shape: Shape.circle, colors: ['#4fd8ff', '#a8f0ff'], speed: [0.3, 0.8], bias: new THREE.Vector3(0, 1.2, 0), gravity: -0.5, life: [0.5, 1], size: [0.12, 0.22] });
@@ -234,6 +238,8 @@ export class Director implements FxDirector {
     const rookFrom = m.rookFrom!;
     const rookTo = m.rookTo!;
     const rook = this.scene.getRig(rookFrom);
+    const kingYaw = king?.root.rotation.y;
+    const rookYaw = rook?.root.rotation.y;
     const pal = SIDE[m.color];
     king?.setAura(pal.accent, 1);
     rook?.setAura(pal.main, 1);
@@ -267,10 +273,13 @@ export class Director implements FxDirector {
     await shout;
     kingNow?.setPose('idle');
     rookNow?.setPose('idle');
+    if (kingNow && kingYaw !== undefined) this.turnBack(kingNow, kingYaw);
+    if (rookNow && rookYaw !== undefined) this.turnBack(rookNow, rookYaw);
   }
 
   private async enPassant(m: MoveInfo): Promise<void> {
     const pawn = this.scene.getRig(m.from);
+    const yaw = pawn?.root.rotation.y;
     const victimSq = m.capturedSquare!;
     const pal = SIDE[m.color];
     const shout = this.ui.shout('EN PASSANT!', { kanji: '通過斬り', sub: 'Passing strike', style: pal.shout, hold: 0.9, top: '30%' });
@@ -289,6 +298,7 @@ export class Director implements FxDirector {
       await this.clock.guard(this.scene.animateRigTo(m.from, m.to, { duration: this.dur(0.35), arc: 0.6 }));
       this.puff(this.scene.squareToWorld(m.to), [pal.light], 8);
     }
+    if (pawn && yaw !== undefined) pawn.root.rotation.y = yaw;
     await shout;
   }
 
@@ -341,10 +351,6 @@ export class Director implements FxDirector {
     this.worried = e.kingSquare;
     king?.setPose('worried');
     king?.setAura('#ff2a4f', 1.4);
-    // Attacking piece glares at the king.
-    const attacker = this.scene.getRig(e.move.to);
-    attacker?.faceTowards(pos);
-    attacker?.setAura(SIDE[e.move.color].accent, 1);
     const tasks: Promise<unknown>[] = [
       this.ui.vignette('rgba(255,20,60,0.85)', this.reduced ? 0.8 : 1.1),
       this.ui.shout('CHECK!', { kanji: '王手', sub: `${SIDE[e.state.turn].name} King in danger`, style: SHOUT.danger, hold: 0.7 }),
@@ -357,7 +363,6 @@ export class Director implements FxDirector {
     }
     this.particles.emit({ at: pos.clone().setY(pos.y + 1.4), count: 12, shape: Shape.circle, colors: ['#ff2a4f', '#ffb3c1'], speed: [0.3, 0.8], bias: new THREE.Vector3(0, 0.6, 0), life: [0.5, 1], size: [0.1, 0.18] });
     await Promise.all(tasks);
-    attacker?.setAura(null);
     release();
     this.scene.setPost({ aberration: 0 });
     if (!this.reduced) await this.clock.guard(this.scene.camera_reset({ duration: 0.5 }));
@@ -366,7 +371,7 @@ export class Director implements FxDirector {
   private async checkmate(e: Ev<'checkmate'>): Promise<void> {
     this.worried = null;
     await this.duels.checkmate(e);
-    this.confetti(e.winner, 3);
+    if (!this.clock.isSkipping) this.confetti(e.winner, 3);
   }
 
   private async drawn(title: string, kanji: string, sub: string): Promise<void> {
@@ -382,6 +387,7 @@ export class Director implements FxDirector {
   /** Reset per-cinematic state. */
   private begin(): void {
     this.clock.resetSkip();
+    this.ui.muted = false;
     this.ui.clear();
     this.setSlowMo(1);
   }
@@ -390,23 +396,13 @@ export class Director implements FxDirector {
   private end(state: GameState, last?: MoveInfo, forceSync = false): void {
     const skipped = this.clock.isSkipping;
     this.clock.resetSkip();
+    this.ui.muted = false;
     this.setSlowMo(1);
     if (skipped) this.ui.clear();
     this.scene.setPost({ aberration: 0, flash: 0, ...(state.status === 'playing' ? { saturation: 1, vignette: 0 } : {}) });
     if (forceSync || skipped || !this.consistent(state)) {
       this.scene.syncToState(state);
-      if (state.status === 'checkmate' && state.checkSquare) {
-        const target = this.scene.squareToWorld(state.checkSquare);
-        for (const { sq, piece } of this.occupied(state)) {
-          const rig = this.scene.getRig(sq);
-          if (piece.color === state.winner) {
-            rig?.faceTowards(target);
-            void rig?.setPose('victory');
-          } else {
-            void rig?.setPose(sq === state.checkSquare ? 'faint' : 'worried');
-          }
-        }
-      }
+      if (state.status === 'checkmate' && state.checkSquare) applyMateTableau(this.scene, state, state.checkSquare);
     }
     if (last) this.scene.setHighlights('lastMove', [last.from, last.to]);
     else this.scene.clearHighlights('lastMove');
@@ -421,6 +417,15 @@ export class Director implements FxDirector {
     } else {
       this.scene.clearHighlights('check');
     }
+  }
+
+  /** Ease a retained rig back to its pre-cinematic facing (ADR-6). */
+  private turnBack(rig: PieceRig, yaw: number): void {
+    const from = rig.root.rotation.y;
+    const delta = Math.atan2(Math.sin(yaw - from), Math.cos(yaw - from));
+    void this.clock.tween(this.reduced ? 0 : 0.25, (p) => {
+      rig.root.rotation.y = from + delta * p;
+    });
   }
 
   private calmWorriedKing(): void {

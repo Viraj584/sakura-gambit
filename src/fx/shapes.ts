@@ -245,4 +245,65 @@ export class Shapes {
       }
     });
   }
+
+  /**
+   * Ring of sharpened yari stakes bursting from the ground around `at` — a staged obstruction
+   * for mates in open board. A gap is left facing `open` so the mating piece can step in.
+   */
+  stakeRing(at: THREE.Vector3, glow: THREE.ColorRepresentation, radius: number, open?: THREE.Vector3): { fade: () => Promise<void> } {
+    const group = new THREE.Group();
+    group.position.copy(at);
+    this.layer.add(group);
+    const wood = new THREE.MeshToonMaterial({ color: '#3a2618' });
+    const steel = new THREE.MeshToonMaterial({ color: '#dfe6ee', emissive: new THREE.Color(glow), emissiveIntensity: 0.35 });
+    const shaftGeo = new THREE.CylinderGeometry(0.025, 0.035, 0.7, 6);
+    shaftGeo.translate(0, 0.35, 0);
+    const tipGeo = new THREE.ConeGeometry(0.045, 0.16, 6);
+    tipGeo.translate(0, 0.78, 0);
+    const gapYaw = open ? Math.atan2(open.x - at.x, open.z - at.z) : null;
+    const stakes: THREE.Group[] = [];
+    const n = 14;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      if (gapYaw !== null) {
+        const d = Math.atan2(Math.sin(a - gapYaw), Math.cos(a - gapYaw));
+        if (Math.abs(d) < 0.5) continue;
+      }
+      const s = new THREE.Group();
+      s.add(new THREE.Mesh(shaftGeo, wood), new THREE.Mesh(tipGeo, steel));
+      s.position.set(Math.sin(a) * radius, 0, Math.cos(a) * radius);
+      // lean outward, like a palisade of planted spears
+      s.lookAt(group.position.clone().add(new THREE.Vector3(Math.sin(a) * radius * 3, 0, Math.cos(a) * radius * 3)));
+      s.rotateX(Math.PI / 2 - 0.35);
+      s.scale.setScalar(0.001);
+      group.add(s);
+      stakes.push(s);
+    }
+    const glowRing = new THREE.Mesh(new THREE.RingGeometry(radius * 0.92, radius * 1.05, 48), this.additive(glow, 0));
+    glowRing.rotation.x = -Math.PI / 2;
+    glowRing.position.y = 0.03;
+    group.add(glowRing);
+    const ringMat = glowRing.material as THREE.MeshBasicMaterial;
+    stakes.forEach((s, i) => {
+      void this.clock.wait(i * 0.025).then(() => this.clock.tween(0.22, (p) => s.scale.setScalar(Math.max(0.001, p)), ease.outBack));
+    });
+    void this.clock.tween(0.4, (p) => (ringMat.opacity = 0.7 * p));
+    let gone = false;
+    const fade = async () => {
+      if (gone) return;
+      gone = true;
+      await this.clock.tween(0.5, (p) => {
+        ringMat.opacity = 0.7 * (1 - p);
+        for (const s of stakes) s.position.y = -0.8 * p;
+      }, ease.inCubic);
+      group.removeFromParent();
+      shaftGeo.dispose();
+      tipGeo.dispose();
+      wood.dispose();
+      steel.dispose();
+      glowRing.geometry.dispose();
+      ringMat.dispose();
+    };
+    return { fade };
+  }
 }

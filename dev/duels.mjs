@@ -21,7 +21,9 @@ const cases = [
   ['king-x-pawn', '4k3/8/8/8/8/8/4p3/4K3 w - - 0 1', [['e1', 'e2']]],
   ['enpassant', '4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1', [['e5', 'd6']]],
   ['mate', '6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1', [['a1', 'a8']]],
-].filter(([n]) => !only || n === only);
+  ['discovered', 'k7/2K5/8/8/8/8/B7/R7 w - - 0 1', [['a2', 'b3']]],
+  ['central', '8/8/8/R7/4k3/1Q6/4K3/8 w - - 0 1', [['b3', 'e3']]],
+].filter(([n]) => !only || only.split(',').includes(n));
 for (const [name, fen, moves] of cases) {
   await page.evaluate(async (f) => { window.h.skip(); await window.h.start(f); }, fen);
   const t0 = Date.now();

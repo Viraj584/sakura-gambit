@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { BoardScene, Color, GameEvent, MoveInfo, PiecePose, PieceRig, PieceType, Square } from '../contracts';
+import { Chess, type Square as ChessSquare } from 'chess.js';
+import type { BoardScene, Color, GameEvent, GameState, MoveInfo, PiecePose, PieceRig, PieceType, Square } from '../contracts';
 import { type FxClock, ease } from './clock';
 import type { SfxSynth } from './audio';
 import { type Particles, Shape } from './particles';
@@ -359,15 +360,21 @@ export class Duels {
 
   // ───────────────────────── check / checkmate ─────────────────────────
 
-  /** Check: the attacker points its weapon at the trembling king. */
+  /**
+   * Check: the real checking piece (resolved from the final position, so discovered and
+   * castling checks work) points its weapon at the worried king.
+   * Returns a release fn that restores both rigs' pre-cinematic facing (ADR-6).
+   */
   async checkStance(e: Ev<'check'>): Promise<() => void> {
     const { scene } = this.k;
     const king = scene.getRig(e.kingSquare);
-    const atk = scene.getRig(e.move.to);
-    const kPos = scene.squareToWorld(e.kingSquare);
+    const sq = pickChecker(findCheckers(e.state.fen, e.kingSquare, e.move.color), e.move.to);
+    const atk = sq ? scene.getRig(sq) : undefined;
+    const kingYaw = king?.root.rotation.y;
+    const atkYaw = atk?.root.rotation.y;
     this.k.sfx.play('taiko');
     if (atk) {
-      atk.faceTowards(kPos);
+      atk.faceTowards(scene.squareToWorld(e.kingSquare));
       void atk.setPose('menace');
       atk.setAura(CLAN[e.move.color].glow, 1);
     }
@@ -377,126 +384,227 @@ export class Duels {
       if (atk) {
         void atk.setPose('idle');
         atk.setAura(null);
+        if (atkYaw !== undefined) atk.root.rotation.y = atkYaw;
       }
+      if (king && kingYaw !== undefined) king.root.rotation.y = kingYaw;
     };
   }
 
   /**
-   * Checkmate: the king cowers and backs toward the edge; the mating piece stalks in;
-   * the king searches for an escape that isn't there; the final strike lands.
+   * Checkmate: the king cowers and backs away from the real mating piece — into the board
+   * edge, or (interior mates) into a ring of yari stakes while the attackers that seal its
+   * escape squares close in. The mating piece stalks in, the king searches for an exit,
+   * then the final strike lands. Every phase short-circuits on skip.
    */
   async checkmate(e: Ev<'checkmate'>): Promise<void> {
     const { scene, clock, sfx, ui, particles, shapes } = this.k;
     const reduced = this.k.reduced();
+    const skipped = () => clock.isSkipping;
     const king = scene.getRig(e.kingSquare);
-    const M = scene.getRig(e.move.to);
+    const checkers = findCheckers(e.state.fen, e.kingSquare, e.winner);
+    const mSq = pickChecker(checkers, e.move.to);
+    const M = mSq ? scene.getRig(mSq) : undefined;
     const win = CLAN[e.winner];
-    const loser: Color = e.winner === 'w' ? 'b' : 'w';
-    if (!king || !M) return;
+    if (!king || !M || !mSq) return;
 
+    const frame = boardFrame(scene);
     const kHome = king.root.position.clone();
     const mHome = M.root.position.clone();
-    const away = kHome.clone().sub(mHome).setY(0).normalize();
-    // Retreat toward the board edge, clamped so the king ends pressed against the war curtain.
-    const edge = 4 * scene.squareToWorld('b1').distanceTo(scene.squareToWorld('a1'));
-    const corner = kHome.clone().addScaledVector(away, 0.7);
-    corner.x = THREE.MathUtils.clamp(corner.x, -edge + 0.2, edge - 0.2);
-    corner.z = THREE.MathUtils.clamp(corner.z, -edge + 0.2, edge - 0.2);
+    const { target: corner, interior } = retreatTarget(kHome, mHome, frame);
+
+    // Camera keeps king and mating piece in frame.
+    const frameBoth = (a: THREE.Vector3, b: THREE.Vector3, duration: number) => {
+      if (reduced) return;
+      const mid = a.clone().lerp(b, 0.5);
+      void clock.guard(scene.camera_focus(mid, { distance: Math.max(5, 4 + a.distanceTo(b) * 1.3), duration }));
+    };
 
     // 1. Terror: king cowers and backs away, heartbeat drums
     king.faceTowards(mHome);
     void king.setPose('cower');
     king.setAura('#ff2a4f', 1.2);
-    if (!reduced) {
-      void clock.guard(scene.camera_focus(kHome, { distance: 5, duration: 0.8 }));
-      scene.setPost({ vignette: 0.9, saturation: 0.75 });
-    }
+    frameBoth(kHome, mHome, 0.8);
+    if (!reduced) scene.setPost({ vignette: 0.9, saturation: 0.75 });
     const beats = (async () => {
-      for (let i = 0; i < 5 && !clock.isSkipping; i++) {
+      for (let i = 0; i < 5 && !skipped(); i++) {
         sfx.play('heartbeat');
         await clock.wait(0.55 - i * 0.07);
       }
     })();
     void ui.shout('NO ESCAPE', { kanji: '逃げ場なし', style: SHOUT.danger, hold: 0.9, top: '18%' });
-    // sweat drops
     particles.emit({ at: this.chest(king).add(new THREE.Vector3(0, 0.45, 0)), count: 10, shape: Shape.circle, colors: ['#bfe9ff', '#ffffff'], speed: [0.4, 0.9], bias: new THREE.Vector3(0, 0.8, 0), gravity: 3, life: [0.5, 0.8], size: [0.07, 0.11] });
     await this.moveRoot(king, corner, this.k.dur(0.9), ease.outCubic);
+    if (skipped()) return;
 
-    // 2. The mating piece stalks in, weapon pointed; the rest of its army menaces
-    M.faceTowards(corner);
-    void M.setPose('menace');
-    M.setAura(win.glow, 1.2);
-    for (let r = 0; r < 8; r++) {
-      for (let f = 0; f < 8; f++) {
-        const p = e.state.board[r][f];
-        if (!p || p.color !== e.winner) continue;
-        const sq = `${'abcdefgh'[f]}${8 - r}`;
-        if (sq === e.move.to) continue;
-        const rig = scene.getRig(sq);
-        if (rig && rig.root.position.distanceTo(kHome) < 3.2) {
-          rig.faceTowards(corner);
-          void rig.setPose('menace');
-        }
+    let stakes: { fade: () => Promise<void> } | null = null;
+    try {
+      // 2. The net closes. Pieces sealing the king's escape squares advance and menace.
+      //    Interior mates get a visible obstruction: a ring of yari stakes bursting from the ground.
+      const net = netSquares(e.state.fen, e.kingSquare, e.winner).filter((s) => s !== mSq);
+      if (interior) {
+        sfx.play('boom');
+        stakes = shapes.stakeRing(corner, win.glow, frame.square * 0.62, mHome);
       }
-    }
-    const stalk = meetPoint(mHome, corner, 0.65);
-    await this.moveRoot(M, stalk, this.k.dur(1.1), ease.inOutCubic);
-
-    // 3. The king looks left and right for an escape
-    if (!reduced) {
-      const r0 = king.root.rotation.y;
-      await clock.tween(0.7, (p) => {
-        king.root.rotation.y = r0 + Math.sin(p * Math.PI * 3) * 0.6;
-      }, ease.linear);
-      king.root.rotation.y = r0;
-    }
-    await beats;
-
-    // 4. Final strike in slow motion
-    if (!reduced) this.k.setSlowMo(0.3);
-    sfx.play('draw-sword');
-    void this.pose(M, 'strike', 0.6);
-    this.weaponTrail(M, win.accent, 0.4);
-    await clock.wait(0.18);
-    if (!reduced) {
-      await ui.impactFrame();
-      await clock.wait(0.05);
-      await ui.impactFrame();
-    }
-    void shapes.slash(this.chest(king), win.accent, 1.3, -0.5);
-    void shapes.slash(this.chest(king), '#ffffff', 1.15, 1.1);
-    sfx.play('mate');
-    this.wound(king, M.root.position);
-    void shapes.shockwave(king.root.position, win.glow, 3.5, 0.9);
-    if (!reduced) scene.camera_shake(0.25, 0.6);
-    void ui.flash('#fff1e0', 0.6, 600);
-    king.setAura(null);
-    M.setAura(null);
-    const fall = this.pose(king, 'death', 1.6);
-    await clock.wait(0.3);
-    this.k.setSlowMo(1);
-    scene.setPost({ vignette: 0.5, saturation: 1 });
-
-    // 5. Honour: the victor bows to the fallen lord; the army raises a cheer; losers cower
-    const banner = ui.banner('CHECKMATE', { kanji: '詰み', sub: `${win.name} CLAN WINS`, hold: 2.4 });
-    await fall;
-    await this.pose(M, 'bow', 1);
-    for (let r = 0; r < 8; r++) {
-      for (let f = 0; f < 8; f++) {
-        const p = e.state.board[r][f];
-        if (!p) continue;
-        const sq = `${'abcdefgh'[f]}${8 - r}`;
+      for (const sq of net) {
         const rig = scene.getRig(sq);
-        if (!rig || sq === e.kingSquare) continue;
-        if (p.color === e.winner) void clock.wait(Math.random() * 0.3).then(() => rig.setPose('victory'));
-        else if (p.color === loser) void rig.setPose('cower');
+        if (!rig) continue;
+        rig.faceTowards(corner);
+        void rig.setPose('menace');
+        const p0 = rig.root.position.clone();
+        void this.moveRoot(rig, p0.lerp(corner, Math.min(0.3, frame.square * 0.35 / Math.max(1e-3, p0.distanceTo(corner)))), this.k.dur(0.8));
       }
+      M.faceTowards(corner);
+      void M.setPose('menace');
+      M.setAura(win.glow, 1.2);
+      const stalk = meetPoint(mHome, corner, 0.65);
+      frameBoth(corner, stalk, 1.1);
+      await this.moveRoot(M, stalk, this.k.dur(1.1), ease.inOutCubic);
+      if (skipped()) return;
+
+      // 3. The king looks left and right for an escape
+      if (!reduced) {
+        const r0 = king.root.rotation.y;
+        await clock.tween(0.7, (p) => {
+          king.root.rotation.y = r0 + Math.sin(p * Math.PI * 3) * 0.6;
+        }, ease.linear);
+        king.root.rotation.y = r0;
+      }
+      await beats;
+      if (skipped()) return;
+
+      // 4. Final strike in slow motion
+      if (!reduced) this.k.setSlowMo(0.3);
+      sfx.play('draw-sword');
+      void this.pose(M, 'strike', 0.6);
+      this.weaponTrail(M, win.accent, 0.4);
+      await clock.wait(0.18);
+      if (!reduced && !skipped()) {
+        await ui.impactFrame();
+        await clock.wait(0.05);
+        await ui.impactFrame();
+      }
+      void shapes.slash(this.chest(king), win.accent, 1.3, -0.5);
+      void shapes.slash(this.chest(king), '#ffffff', 1.15, 1.1);
+      sfx.play('mate');
+      this.wound(king, M.root.position);
+      void shapes.shockwave(king.root.position, win.glow, 3.5, 0.9);
+      if (!reduced) scene.camera_shake(0.25, 0.6);
+      void ui.flash('#fff1e0', 0.6, 600);
+      king.setAura(null);
+      M.setAura(null);
+      void stakes?.fade();
+      const fall = this.pose(king, 'death', 1.6);
+      await clock.wait(0.3);
+      this.k.setSlowMo(1);
+      scene.setPost({ vignette: 0.5, saturation: 1 });
+      if (skipped()) return;
+
+      // 5. Honour: the victor bows to the fallen lord; the army cheers; losers cower
+      const banner = ui.banner('CHECKMATE', { kanji: '詰み', sub: `${win.name} CLAN WINS`, hold: 2.4 });
+      await fall;
+      if (skipped()) return;
+      await this.pose(M, 'bow', 1);
+      applyMateTableau(scene, e.state, e.kingSquare, { stagger: (fn) => void clock.wait(Math.random() * 0.3).then(fn), skipKing: true });
+      sfx.play('taiko');
+      if (!reduced) void clock.guard(scene.camera_reset({ duration: 1.2 }));
+      await banner;
+      scene.setPost({ vignette: 0 });
+    } finally {
+      void stakes?.fade();
     }
-    this.k.sfx.play('taiko');
-    if (!reduced) void clock.guard(scene.camera_reset({ duration: 1.2 }));
-    await banner;
-    scene.setPost({ vignette: 0 });
   }
+}
+
+// ───────────────────────── pure helpers (tested) ─────────────────────────
+
+const FILES = 'abcdefgh';
+
+/** Squares of `by` pieces attacking `square` in the position `fen` (empty on bad input). */
+export function findCheckers(fen: string, square: Square, by: Color): Square[] {
+  try {
+    return new Chess(fen).attackers(square as ChessSquare, by);
+  } catch {
+    return [];
+  }
+}
+
+/** Prefer the moved piece when it is itself a checker, else the first real checker. */
+export function pickChecker(checkers: Square[], moved: Square): Square | undefined {
+  return checkers.includes(moved) ? moved : checkers[0];
+}
+
+/** Pieces of `by` that attack the king's flight squares: the mating net. */
+export function netSquares(fen: string, kingSquare: Square, by: Color): Square[] {
+  const f = FILES.indexOf(kingSquare[0]);
+  const r = Number(kingSquare[1]);
+  const out = new Set<Square>();
+  for (let df = -1; df <= 1; df++) {
+    for (let dr = -1; dr <= 1; dr++) {
+      if (!df && !dr) continue;
+      const nf = f + df;
+      const nr = r + dr;
+      if (nf < 0 || nf > 7 || nr < 1 || nr > 8) continue;
+      for (const s of findCheckers(fen, `${FILES[nf]}${nr}`, by)) out.add(s);
+    }
+  }
+  return [...out];
+}
+
+export interface BoardFrame {
+  center: THREE.Vector3;
+  /** Distance from centre to the playing-area edge. */
+  half: number;
+  square: number;
+}
+
+export function boardFrame(scene: Pick<BoardScene, 'squareToWorld'>): BoardFrame {
+  const a1 = scene.squareToWorld('a1');
+  const h8 = scene.squareToWorld('h8');
+  const square = a1.distanceTo(scene.squareToWorld('b1'));
+  return { center: a1.clone().lerp(h8, 0.5).setY(a1.y), half: square * 4, square };
+}
+
+/**
+ * Where the mated king retreats: away from the mating piece, up to ~0.8 square, clamped inside
+ * the board. `interior` is true when that leaves the king clear of the edge, so the scene
+ * needs a staged obstruction to read as "cornered".
+ */
+export function retreatTarget(king: THREE.Vector3, mater: THREE.Vector3, frame: BoardFrame): { target: THREE.Vector3; interior: boolean } {
+  const away = king.clone().sub(mater).setY(0);
+  if (away.lengthSq() < 1e-8) away.set(0, 0, 1);
+  away.normalize();
+  const target = king.clone().addScaledVector(away, frame.square * 0.8);
+  const lim = frame.half - frame.square * 0.25;
+  target.x = THREE.MathUtils.clamp(target.x, frame.center.x - lim, frame.center.x + lim);
+  target.z = THREE.MathUtils.clamp(target.z, frame.center.z - lim, frame.center.z + lim);
+  const edgeGap = Math.min(lim - Math.abs(target.x - frame.center.x), lim - Math.abs(target.z - frame.center.z));
+  return { target, interior: edgeGap > frame.square * 0.4 };
+}
+
+/**
+ * Final checkmate poses, shared by the live cinematic and by skip/rebuild:
+ * mated king lies dead, winners cheer, other losers cower.
+ */
+export function applyMateTableau(
+  scene: Pick<BoardScene, 'getRig'>,
+  state: GameState,
+  kingSquare: Square,
+  opts: { stagger?: (fn: () => void) => void; skipKing?: boolean } = {},
+): void {
+  const run = opts.stagger ?? ((fn: () => void) => fn());
+  state.board.forEach((row, r) => row.forEach((p, f) => {
+    if (!p) return;
+    const sq = `${FILES[f]}${8 - r}`;
+    const rig = scene.getRig(sq);
+    if (!rig) return;
+    if (sq === kingSquare) {
+      if (!opts.skipKing) void rig.setPose('death');
+    } else if (p.color === state.winner) {
+      run(() => void rig.setPose('victory'));
+    } else {
+      void rig.setPose('cower');
+    }
+  }));
 }
 
 export type { Square };
