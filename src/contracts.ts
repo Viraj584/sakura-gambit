@@ -113,10 +113,21 @@ export type PiecePose =
   | 'hit'       // recoil/flinch
   | 'faint'     // defeated collapse (used on capture victims & mated king)
   | 'victory'   // cheer / triumphant
-  | 'worried';  // nervous shake (king in check)
+  | 'worried'   // nervous shake (king in check)
+  | 'guard'     // loop: combat stance, raised weapon and gentle sway
+  | 'charge'    // loop: forward running lean, arms and legs pumping
+  | 'strike'    // one-shot (~0.35s): large weapon swing toward +facing
+  | 'parry'     // one-shot (~0.3s): weapon block with slight recoil
+  | 'stagger'   // one-shot (~0.4s): knocked back and off balance
+  | 'death'     // one-shot (~1s): clutch, kneel, collapse, then hold lying pose with KO face
+  | 'cower'     // loop: crouch trembling with hands up and a terrified face
+  | 'menace'    // loop: slowly point the weapon at the opponent
+  | 'bow';      // one-shot: samurai bow
 
 export interface PieceRig {
   readonly root: THREE.Group;
+  /** Empty attachment at the weapon tip for slash trails, when available. */
+  readonly weaponTip: THREE.Object3D | null;
   readonly type: PieceType;
   readonly color: Color;
   square: Square;

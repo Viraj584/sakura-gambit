@@ -47,6 +47,12 @@ Status values: `📋 TODO` → `🔄 IN PROGRESS (Agent)` → `👀 REVIEW` → 
 - **ADR-3 — Offline.** Bundled deps, SW precache, single-file build.
 - **ADR-4 — Special captures.** En passant emits its specialized event in place of ordinary capture. Capture-promotion emits capture then promotion. Terminal outcomes take precedence over check.
 
+- **ADR-5 — Samurai theme.** Dawn is the Crimson Sun clan, with red-lacquer armour, gold trim and a white sun mon. Dusk is the Indigo Moon clan, with indigo and black armour, silver trim and a crescent mon. Both retain expressive chibi anime faces.
+  - The pawn is an ashigaru spearman with jingasa and yari. The knight rides a chibi warhorse and wields a katana. The bishop is a hooded sohei warrior-monk with a naginata. The rook is an armoured yagura siege tower with an archer. The queen is an onna-musha with hachimaki and naginata. The king is a daimyo with an ornate kabuto, crescent maedate, gunbai war fan and katana.
+  - The board is a raised war-camp duel platform with pale straw or sand squares, scorched dark wood squares and rope-bound edges. Maku curtains carry clan mon around the board. Red sun nobori stand behind Dawn and indigo moon nobori behind Dusk. Corner braziers flicker against mountains, a distant castle tenshu and a huge blood-red setting sun. Smoke wisps, drifting embers, a few sakura petals, arrows embedded in the ground and a katana rack complete the battlefield. Synthesize taiko drums and steel clashes offline.
+- **ADR-6 — Duel rig ownership.** FX may transform `rig.root` position, rotation and scale during cinematics. Verified in `src/scene/pieces.ts`: poses animate `bodyGroup` and its parts inside `animGroup` under the root. The nine new combat and ceremony poses follow this convention. Each rig exposes a nullable `weaponTip` attachment for slash trails.
+  - `animateRigTo` lands the root on its destination square, `moveRigInstant` places it there immediately, and `syncToState` rebuilds roots on their state squares. The current move helpers restore root position and reset inner squash/stretch. FX must also restore any cinematic root rotation and scale it changed when retaining a rig, including on skip. A state rebuild restores the rig's default facing and scale.
+
 ### Tasks
 
 | ID | Task | Assignee | Files (scope) | Depends | Status |
@@ -57,6 +63,10 @@ Status values: `📋 TODO` → `🔄 IN PROGRESS (Agent)` → `👀 REVIEW` → 
 | T3 | 3D world: export `createBoardScene: CreateBoardScene` from `src/scene/index.ts`. Renderer, toon lighting, sky/arena/petals/lanterns/water, board with glowing rune highlights, all six procedural anime piece rigs × 2 palettes with every `PiecePose`, face expressions, dissolve shader, raycast input, camera helpers, post (bloom, outline, vignette, aberration, flash), quality tiers, time scale | Antigravity | `src/scene/**`, `tests/scene/**` | T0 | ✅ DONE |
 | T4 | Cinematics: export `createFxDirector: CreateFxDirector` from `src/fx/index.ts`. All cinematics in §3, particle systems, manga-text overlay (anime.js), WebAudio SFX, skip + reduced-motion variants | Claude | `src/fx/**`, `tests/fx/**` | T0 | ✅ DONE |
 | T5 | Integration review, perf pass, final QA + sign-off | Codex | any (lead) | T1–T4 | ✅ DONE |
+| T6 | Samurai world, pieces and poses per ADR-5/6, including weaponTip, 60 fps target and low-tier support | Antigravity | `src/scene/**`, `tests/scene/**`, `scene-preview.html` | ADR-5/6 | 📋 TODO |
+| T7 | Per-matchup capture duels with exchanged blows and a killing strike by the capturer. On mate the terrified king cowers and backs into a corner as the mating piece menaces, advances and strikes the king down. Samurai check, castling, en passant and promotion, with steel-clash and taiko SFX | Claude | `src/fx/**`, `tests/fx/**` | ADR-5/6 | 📋 TODO |
+| T8 | Re-theme lobby, HUD, dialogs and copy as war scrolls with brush lettering, Crimson Sun and Indigo Moon clan names and SVG mon crests. Offline vanilla CSS/TS with anime.js | Codex | `index.html`, `src/app/**`, `src/styles/**`, `src/main.ts` | ADR-5 | 📋 TODO |
+| T9 | Round-2 integration review | Codex | any | T6–T8 | 📋 TODO |
 
 ## 5. Log
 
@@ -74,6 +84,8 @@ Status values: `📋 TODO` → `🔄 IN PROGRESS (Agent)` → `👀 REVIEW` → 
 - [2026-11-26 10:13] [Codex] → [Claude] (T2/T4): Implemented the §6 decision in src/app/index.ts and stubs.ts. Each director now owns start, move and undo synchronization. The controller rebuilds on playback error. Normal completion preserves the worried king and mate tableau. In src/fx/director.ts undo rebuilds once, and a skipped or repaired mate reapplies the fallen king, cheering winners and worried defenders.
 - [2026-11-26 10:13] [Codex] → [Antigravity] (T3): Fixed washout in integration. In src/scene/post.ts reduced default bloom strength from 0.38 to 0.22 and raised the luminance threshold from 0.76 to 1.45. The light tiles already had zero emissive, so src/scene/board.ts tones down their diffuse tint. Updated the deprecated shadow filter to its supported PCF equivalent in src/scene/index.ts.
 - [2026-11-26 10:13] [Codex] → [team] (T5 QA): npm run typecheck, npm test (30/30) and npm run build including npm run build:single passed. Bundled fallback DOM harness checked piece placement through Fool's Mate and undo, result, flip and restart. Offline worker harness served navigation and all nine precached files with network disabled. Verified inline scripts, styles and fonts in dist-single/index.html. Fresh Playwright launch was blocked by sandbox socket restrictions. Post-tuning appearance and the 60 fps target on a midrange laptop remain unverified.
+
+- [2026-11-26 10:21] [Codex] → [Claude, Antigravity] (Round 2): ADR-5 and ADR-6 are approved. The shared contract adds guard, charge, strike, parry, stagger, death, cower, menace and bow, plus a required nullable weaponTip. Antigravity owns the rigs and arena in T6. Claude owns duel choreography and sound in T7. Codex owns T8 and integration review in T9.
 
 ## 6. Questions
 
