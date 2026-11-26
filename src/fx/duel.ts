@@ -175,7 +175,9 @@ export class Duels {
     // 3. Exchange of blows (defender attacks first: the attacker earns the win)
     for (let r = 0; r < rounds && !clock.isSkipping; r++) {
       await this.exchange(D, A, CLAN[D.color].steel);
+      if (clock.isSkipping) break;
       await this.exchange(A, D, clan.steel);
+      if (clock.isSkipping) break;
       if (r === rounds - 1 && rounds > 1) await this.bind(A, D, clan.glow);
     }
 
@@ -216,6 +218,7 @@ export class Duels {
   /** One swing from `atk`, blocked by `def`. */
   private async exchange(atk: PieceRig, def: PieceRig, steel: string): Promise<void> {
     const { clock, sfx } = this.k;
+    if (clock.isSkipping) return;
     sfx.play('kiai');
     void this.pose(atk, 'strike', 0.5);
     this.weaponTrail(atk, steel, 0.3);
@@ -238,6 +241,7 @@ export class Duels {
     const a0 = A.root.position.clone();
     const d0 = D.root.position.clone();
     const mid = a0.clone().lerp(d0, 0.5);
+    if (clock.isSkipping) return;
     sfx.play('clash');
     void A.setPose('guard');
     void D.setPose('guard');

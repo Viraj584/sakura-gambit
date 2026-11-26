@@ -101,6 +101,19 @@ describe('Director skip integration', () => {
     expect(h.rigs.get('a8')!.poses.at(-1)).toBe('victory');
   });
 
+  it("skip during the defender's first swing (Qxa8#): no counter-swing battle cry, clash or blade lock", async () => {
+    const h = harness('r5k1/5ppp/8/8/8/8/8/Q5K1 w - - 0 1');
+    const run = h.director.playMove(h.engine.move('a1', 'a8')!);
+    for (let i = 0; i < 400 && !h.effects.includes('sfx.kiai'); i++) await h.frames(16);
+    expect(h.effects).toContain('sfx.kiai'); // the defender has begun its swing
+    h.director.skip();
+    const mark = h.effects.length;
+    await within(run, 1500, 'playMove');
+    expect(h.effects.slice(mark).filter((e) => /sfx\.(kiai|clash|slash|impact|mate)|impactFrame|ui\.banner|shapes\.slash|camera_shake|particles/.test(e))).toEqual([]);
+    expect(h.rigs.get('g8')!.poses.at(-1)).toBe('death');
+    expect(h.rigs.get('a8')!.type).toBe('q');
+  });
+
   it('skip during the checkmate strike wind-up stops impact effects', async () => {
     const h = harness('6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1');
     const run = h.director.playMove(h.engine.move('a1', 'a8')!);
