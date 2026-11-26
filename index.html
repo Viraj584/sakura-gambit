@@ -1,22 +1,26 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#161421"><meta name="description" content="Play a local two-player chess match at the Sakura shrine."><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='12' fill='%23292438'/%3E%3Ctext x='5' y='36' font-size='36' fill='%23f3aac1'%3E✿%3C/text%3E%3C/svg%3E"><title>Sakura Gambit</title></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#252426"><meta name="description" content="Play a local two-player chess match between the Crimson Sun and Indigo Moon clans."><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='3' fill='%23982f28'/%3E%3Ccircle cx='24' cy='24' r='12' fill='%23fff3dc'/%3E%3C/svg%3E"><title>Sakura Gambit</title></head>
 <body><main id="app">
-<header><div class="brand"><span class="crest" aria-hidden="true">✿</span><span class="wordmark">Sakura Gambit</span></div><button id="help" class="quiet">How to play <span aria-hidden="true">?</span></button></header>
+<svg class="mon-defs" aria-hidden="true" width="0" height="0" xmlns="http://www.w3.org/2000/svg"><defs>
+  <symbol id="mon-sun" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor"/><circle cx="16" cy="16" r="8.5" fill="currentColor"/></symbol>
+  <symbol id="mon-moon" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor"/><path d="M22 6a11 11 0 1 0 4 15A10 10 0 0 1 22 6Z" fill="currentColor"/></symbol>
+</defs></svg>
+<header><div class="brand"><span class="crest" aria-hidden="true"><svg class="mon sun" aria-hidden="true" focusable="false"><use href="#mon-sun"/></svg></span><span class="wordmark">Sakura Gambit</span></div><button id="help" class="quiet">How to play <span aria-hidden="true">?</span></button></header>
 <section id="lobby" class="hero" aria-label="Set up a local match">
   <div id="art"></div><div class="shade"></div>
   <div class="lobby-copy"><div class="eyebrow"><i></i> Local multiplayer chess</div>
     <h1>Sakura<br><em>Gambit</em></h1>
-    <p class="subtitle">Choose your player names to begin a match.</p>
+    <p class="subtitle">Name the commanders of the two clans.</p>
     <form id="setup"><div class="players">
-      <label><span><b class="dot dawn"></b> Dawn · White</span><input id="white" maxlength="24" placeholder="Player 1" autocomplete="off"></label>
-      <label><span><b class="dot dusk"></b> Dusk · Black</span><input id="black" maxlength="24" placeholder="Player 2" autocomplete="off"></label>
-    </div><button class="primary">Begin match <span aria-hidden="true">→</span></button></form>
+      <label><span><svg class="mon sun" aria-hidden="true" focusable="false"><use href="#mon-sun"/></svg> Crimson Sun · White</span><input id="white" maxlength="24" placeholder="Player 1" autocomplete="off"></label>
+      <label><span><svg class="mon moon" aria-hidden="true" focusable="false"><use href="#mon-moon"/></svg> Indigo Moon · Black</span><input id="black" maxlength="24" placeholder="Player 2" autocomplete="off"></label>
+    </div><button class="primary">Begin duel <span aria-hidden="true">→</span></button></form>
   </div>
 </section>
 <section id="match" hidden><div class="arena"><div id="board"></div><div id="effects"></div><button id="skip" hidden>Skip cinematic <kbd>Space</kbd></button></div>
-<aside><div class="eyebrow"><i></i> Current turn</div><h2 id="turn" aria-live="polite"></h2><p id="status"></p>
+<aside><div class="eyebrow"><svg id="turn-mon" class="mon" aria-hidden="true"><use href="#mon-sun"/></svg> Current turn</div><h2 id="turn" aria-live="polite"></h2><p id="status"></p>
 <h3>Captured pieces</h3><div id="captures"></div><h3>Move record</h3><div id="record"></div>
 <div class="actions"><button id="undo">Undo</button><button id="restart">Restart</button><button id="flip">Flip board</button><button id="auto" aria-pressed="false">Auto-rotate</button><button id="sound" aria-pressed="true">Sound</button><button id="motion" aria-pressed="true">Motion</button></div></aside></section>
-<footer><span><i></i> Offline play</span><span>Dawn <b>✦</b> Dusk</span></footer>
+<footer><span><i></i> Offline play</span><span>Crimson Sun <b aria-hidden="true">／</b> Indigo Moon</span></footer>
 <dialog id="dialog" aria-labelledby="dialog-title"><div class="dialog-inner"><h2 id="dialog-title"></h2><div id="dialog-body"></div></div></dialog>
 </main><script type="module" src="/src/main.ts"></script></body></html>

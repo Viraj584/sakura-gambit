@@ -203,4 +203,46 @@ export class Shapes {
     tex.dispose();
     this.cleanup(m);
   }
+
+  /** Arrow flying on a shallow arc from `from` to `to`; resolves on arrival. */
+  async arrow(from: THREE.Vector3, to: THREE.Vector3, seconds = 0.35, arcHeight = 0.6): Promise<void> {
+    const group = new THREE.Group();
+    const wood = new THREE.MeshBasicMaterial({ color: '#6b4a2b' });
+    const steel = new THREE.MeshBasicMaterial({ color: '#e8eef5' });
+    const feather = new THREE.MeshBasicMaterial({ color: '#f4efe6', side: THREE.DoubleSide });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.55, 6), wood);
+    shaft.rotation.x = Math.PI / 2;
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.09, 6), steel);
+    head.rotation.x = Math.PI / 2;
+    head.position.z = 0.31;
+    const fl = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.12), feather);
+    fl.rotation.x = Math.PI / 2;
+    fl.position.z = -0.24;
+    const fl2 = fl.clone();
+    fl2.rotation.z = Math.PI / 2;
+    group.add(shaft, head, fl, fl2);
+    // streak glow behind the arrow
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 0.6), this.additive('#ffd9a0', 0.5));
+    glow.rotation.x = Math.PI / 2;
+    glow.position.z = -0.45;
+    group.add(glow);
+    this.layer.add(group);
+    const pos = new THREE.Vector3();
+    const prev = from.clone();
+    await this.clock.tween(seconds, (p) => {
+      pos.lerpVectors(from, to, p);
+      pos.y += Math.sin(p * Math.PI) * arcHeight;
+      group.position.copy(pos);
+      if (pos.distanceToSquared(prev) > 1e-6) group.lookAt(pos.clone().add(pos.clone().sub(prev)));
+      prev.copy(pos);
+    }, (t) => t);
+    group.removeFromParent();
+    group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.geometry.dispose();
+        (m.material as THREE.Material).dispose();
+      }
+    });
+  }
 }

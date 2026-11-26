@@ -28,6 +28,16 @@ addEventListener('unhandledrejection', (e) => errors.push(String(e.reason)));
   },
   async done() { await (window as any).h.pending; },
   skip() { fx.skip(); },
+  consistent() {
+    const st = engine.getState();
+    const bad: string[] = [];
+    st.board.forEach((row, r) => row.forEach((pc, f) => {
+      const sq = 'abcdefgh'[f] + (8 - r);
+      const rig = scene.getRig(sq);
+      if (!!pc !== !!rig || (pc && rig && (pc.type !== rig.type || pc.color !== rig.color))) bad.push(sq);
+    }));
+    return bad;
+  },
   rigs() { return engine.getState().board.flat().filter(Boolean).length; },
 };
 (window as any).ready = true;

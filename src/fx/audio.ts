@@ -4,7 +4,8 @@
  */
 export type Sfx =
   | 'move' | 'whoosh' | 'slash' | 'impact' | 'sparkle' | 'check' | 'mate'
-  | 'castle' | 'promotion' | 'draw' | 'illegal' | 'rewind' | 'start' | 'foxfire' | 'boom';
+  | 'castle' | 'promotion' | 'draw' | 'illegal' | 'rewind' | 'start' | 'foxfire' | 'boom'
+  | 'clash' | 'taiko' | 'heartbeat' | 'draw-sword' | 'arrow' | 'thud' | 'kiai';
 
 export class SfxSynth {
   private ctx: AudioContext | null = null;
@@ -141,8 +142,40 @@ export class SfxSynth {
         this.tone(900, 0.5, { type: 'sawtooth', gain: 0.06, to: 120 });
         this.hiss(0.5, { freq: 3000, to: 400, q: 3, gain: 0.12 });
         break;
+      case 'clash':
+        // Steel on steel: inharmonic metallic partials + bright noise burst
+        [2350, 3170, 4420, 5830].forEach((f, i) => this.tone(f * (0.97 + Math.random() * 0.06), 0.5 - i * 0.08, { type: 'triangle', gain: 0.09 / (i + 1) }));
+        this.hiss(0.09, { freq: 5000, q: 0.8, gain: 0.45, type: 'highpass' });
+        this.tone(180, 0.12, { gain: 0.25, to: 90 });
+        break;
+      case 'taiko':
+        this.tone(78, 0.55, { gain: 0.75, to: 44 });
+        this.hiss(0.08, { freq: 400, q: 0.7, gain: 0.35, type: 'lowpass' });
+        break;
+      case 'heartbeat':
+        this.tone(58, 0.22, { gain: 0.7, to: 40 });
+        this.tone(52, 0.22, { gain: 0.5, to: 38, at: 0.2 });
+        break;
+      case 'draw-sword':
+        this.hiss(0.4, { freq: 1200, to: 7000, q: 5, gain: 0.18 });
+        this.tone(3520, 0.9, { type: 'sine', gain: 0.05, at: 0.3 });
+        break;
+      case 'arrow':
+        this.tone(2400, 0.35, { type: 'sine', gain: 0.05, to: 1500 });
+        this.hiss(0.3, { freq: 3000, to: 1800, q: 8, gain: 0.1 });
+        break;
+      case 'thud':
+        this.tone(95, 0.3, { gain: 0.55, to: 45 });
+        this.hiss(0.2, { freq: 250, q: 0.6, gain: 0.3, type: 'lowpass' });
+        break;
+      case 'kiai':
+        // Short shouted "Hah!": voiced formant burst
+        this.tone(190, 0.18, { type: 'sawtooth', gain: 0.12, to: 140 });
+        this.hiss(0.16, { freq: 900, q: 3, gain: 0.18 });
+        break;
       case 'start':
-        [0, 0.28, 0.5].forEach((at, i) => this.tone(i === 2 ? 70 : 95, 0.45, { gain: 0.6, to: 45, at }));
+        // Taiko war-drum roll
+        [0, 0.22, 0.44, 0.58, 0.72].forEach((at, i) => this.tone(i === 4 ? 62 : 84, 0.5, { gain: 0.65, to: 42, at }));
         [784, 1047, 1568].forEach((f, i) => this.tone(f, 1.2, { gain: 0.06, at: 0.7 + i * 0.1, type: 'triangle' }));
         break;
     }

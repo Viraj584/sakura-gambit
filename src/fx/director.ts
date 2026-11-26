@@ -7,27 +7,18 @@ import { SfxSynth } from './audio';
 import { Particles, Shape } from './particles';
 import { Shapes } from './shapes';
 import { Overlay, SHOUT, type ShoutStyle } from './overlay';
+import { Duels } from './duel';
 
 type Ev<K extends GameEvent['kind']> = Extract<GameEvent, { kind: K }>;
 
 /** Per-side palettes: Dawn (white) and Dusk (black). */
 const SIDE = {
-  w: { main: '#ff7ab8', accent: '#ffd36e', light: '#fff4e6', petals: ['#ffc1dc', '#ff9cc8', '#fff0f6', '#ffd36e'], shout: SHOUT.dawn, name: 'DAWN' },
-  b: { main: '#8f6bff', accent: '#5ff3ff', light: '#d9d2ff', petals: ['#b9a4ff', '#7a6bff', '#5ff3ff', '#e5dcff'], shout: SHOUT.dusk, name: 'DUSK' },
+  w: { main: '#ff7ab8', accent: '#ffd36e', light: '#fff4e6', petals: ['#ffc1dc', '#ff9cc8', '#fff0f6', '#ffd36e'], shout: SHOUT.dawn, name: 'CRIMSON SUN' },
+  b: { main: '#8f6bff', accent: '#5ff3ff', light: '#d9d2ff', petals: ['#b9a4ff', '#7a6bff', '#5ff3ff', '#e5dcff'], shout: SHOUT.dusk, name: 'INDIGO MOON' },
 } as const;
 
 const PIECE_NAME: Record<PieceType, string> = {
   p: 'PAWN', n: 'KNIGHT', b: 'BISHOP', r: 'ROOK', q: 'QUEEN', k: 'KING',
-};
-
-/** Attack flavor per attacking piece type. */
-const ATTACK: Record<PieceType, { label: string; color: string; shape: number; radius: number; boom: boolean }> = {
-  p: { label: 'Kunai Strike', color: '#bff8ff', shape: Shape.spark, radius: 0.55, boom: false },
-  n: { label: 'Fox-Fire', color: '#4fd8ff', shape: Shape.circle, radius: 0.7, boom: false },
-  b: { label: 'Talisman Seal', color: '#ff5470', shape: Shape.star, radius: 0.7, boom: false },
-  r: { label: 'Fortress Cannon', color: '#ffae42', shape: Shape.spark, radius: 0.9, boom: true },
-  q: { label: 'Starlight Burst', color: '#ff8de0', shape: Shape.star, radius: 0.95, boom: false },
-  k: { label: 'Imperial Crescent', color: '#ffd36e', shape: Shape.spark, radius: 1.05, boom: true },
 };
 
 export class Director implements FxDirector {
@@ -37,6 +28,7 @@ export class Director implements FxDirector {
   private particles: Particles;
   private shapes: Shapes;
   private ui: Overlay;
+  private duels: Duels;
   private reduced = false;
   private worried: Square | null = null;
   private offFrame: () => void;
@@ -48,6 +40,18 @@ export class Director implements FxDirector {
     this.overlay = this.ui.root;
     this.particles = new Particles(scene.fxLayer);
     this.shapes = new Shapes(scene.fxLayer, this.clock, scene.camera);
+    this.duels = new Duels({
+      scene,
+      clock: this.clock,
+      sfx: this.sfx,
+      particles: this.particles,
+      shapes: this.shapes,
+      ui: this.ui,
+      reduced: () => this.reduced,
+      dur: (x) => this.dur(x),
+      setSlowMo: (x) => this.setSlowMo(x),
+      screen: (v) => this.screen(v),
+    });
     let elapsed = 0;
     let last = performance.now();
     this.offFrame = scene.addFrameCallback(() => {
@@ -121,7 +125,7 @@ export class Director implements FxDirector {
         ),
       );
     });
-    const shout = this.ui.shout('SAKURA GAMBIT', { kanji: '始め', sub: 'Dawn moves first · Begin!', style: SHOUT.gold, hold: 1.2 });
+    const shout = this.ui.shout('TO BATTLE!', { kanji: '合戦', sub: 'Crimson Sun strikes first', style: SHOUT.danger, hold: 1.2 });
     await Promise.all([...drops, shout]);
     this.end(state);
   }
@@ -222,99 +226,7 @@ export class Director implements FxDirector {
   }
 
   private async capture(m: MoveInfo): Promise<void> {
-    const attacker = this.scene.getRig(m.from);
-    const victimSq = m.capturedSquare ?? m.to;
-    const victim = this.scene.getRig(victimSq);
-    const target = this.scene.squareToWorld(victimSq);
-    const flavor = ATTACK[m.piece];
-    const hit = target.clone().add(new THREE.Vector3(0, 0.6, 0));
-    attacker?.faceTowards(target);
-    victim?.faceTowards(this.scene.squareToWorld(m.from));
-
-    // Wind-up: attacker aura + speed lines toward the victim.
-    attacker?.setAura(flavor.color, 1.2);
-    const attack = attacker ? this.clock.guard(attacker.setPose('attack')) : Promise.resolve();
-    if (!this.reduced) {
-      this.sfx.play('whoosh');
-      void this.ui.speedLines(0.55, 'rgba(255,255,255,0.75)', this.screen(target));
-      if (attacker) void this.trail(m.from, flavor.color, 0.3);
-      if (m.piece === 'q' || m.piece === 'k') {
-        void this.clock.guard(this.scene.camera_focus(target, { distance: 7, duration: 0.4 }));
-      }
-    }
-    await this.clock.wait(this.dur(0.28));
-
-    // Impact.
-    await this.strike(m.piece, hit, target, flavor);
-    if (victim) {
-      void this.clock.guard(victim.setPose('hit'));
-      victim.setAura('#ffffff', 2);
-    }
-    await this.clock.wait(this.dur(0.12));
-
-    // Victim dissolves into petals of its own side.
-    if (victim) {
-      victim.setPose('faint');
-      victim.setAura(null);
-      const petals = SIDE[victim.color].petals;
-      await this.clock.tween(this.dur(0.55), (p) => {
-        victim.setDissolve(p);
-        if (Math.random() < 0.6) {
-          this.particles.emit({ at: hit, count: 3, shape: Shape.petal, colors: [...petals], speed: [0.4, 1.4], bias: new THREE.Vector3(0, 1.1, 0), radius: 0.35, gravity: 0.6, drag: 1, life: [1.2, 2.2], size: [0.16, 0.26], spin: 5 });
-        }
-      }, ease.inCubic);
-    }
-    this.scene.removeRig(victimSq);
-    await attack;
-    attacker?.setAura(null);
-
-    // Attacker claims the square.
-    if (attacker && victimSq === m.to) {
-      await this.clock.guard(this.scene.animateRigTo(m.from, m.to, { duration: this.dur(0.3), arc: m.piece === 'n' ? 1 : 0.25 }));
-      this.puff(this.scene.squareToWorld(m.to), [SIDE[m.color].light], 8);
-    }
-    if (m.piece === 'q' || m.piece === 'k') void this.clock.guard(this.scene.camera_reset({ duration: 0.5 }));
-  }
-
-  /** Type-specific strike visuals at the impact point. */
-  private async strike(piece: PieceType, hit: THREE.Vector3, ground: THREE.Vector3, f: (typeof ATTACK)[PieceType]): Promise<void> {
-    const r = this.reduced;
-    this.sfx.play(piece === 'n' ? 'foxfire' : 'slash');
-    const tasks: Promise<void>[] = [];
-    switch (piece) {
-      case 'p':
-        tasks.push(this.shapes.slash(hit, f.color, 0.55, -0.4));
-        break;
-      case 'n':
-        this.particles.emit({ at: hit, count: 50, shape: Shape.circle, colors: ['#4fd8ff', '#9ff0ff', '#ffffff'], speed: [1, 3], bias: new THREE.Vector3(0, 1.5, 0), gravity: -1, life: [0.4, 0.9], size: [0.15, 0.35] });
-        tasks.push(this.shapes.slash(hit, '#4fd8ff', 0.7, 0.6));
-        break;
-      case 'b':
-        tasks.push(this.shapes.seal(ground, '#ff5470', 0.9));
-        this.particles.emit({ at: hit, count: 30, shape: Shape.star, colors: ['#ff5470', '#ffd36e'], speed: [1, 2.5], life: [0.5, 1], size: [0.12, 0.25] });
-        break;
-      case 'r':
-        tasks.push(this.shapes.shockwave(ground, '#ffae42', 2.6, 0.55));
-        if (!r) this.scene.camera_shake(0.18, 0.35);
-        break;
-      case 'q':
-        tasks.push(this.shapes.slash(hit, '#ff8de0', 0.95, 0.2), this.shapes.slash(hit, '#ffd36e', 0.8, 1.8));
-        this.particles.emit({ at: hit, count: 70, shape: Shape.star, colors: ['#ff8de0', '#ffd36e', '#ffffff'], speed: [1.5, 4], life: [0.6, 1.2], size: [0.14, 0.3] });
-        break;
-      case 'k':
-        tasks.push(this.shapes.slash(hit, '#ffd36e', 1.15, -0.3));
-        tasks.push(this.shapes.shockwave(ground, '#ffd36e', 2.2, 0.5));
-        if (!r) this.scene.camera_shake(0.14, 0.3);
-        break;
-    }
-    this.sfx.play(f.boom ? 'boom' : 'impact');
-    this.particles.emit({ at: hit, count: 34, shape: Shape.spark, colors: [f.color, '#ffffff'], speed: [3, 7], drag: 3, life: [0.25, 0.5], size: [0.35, 0.6] });
-    if (!r) {
-      void this.ui.impactFrame();
-      this.scene.setPost({ flash: 0.6 });
-      void this.clock.tween(0.25, (p) => this.scene.setPost({ flash: 0.6 * (1 - p) }));
-    }
-    await Promise.all(tasks.map((t) => this.clock.guard(t)));
+    await this.duels.capture(m);
   }
 
   private async castle(m: MoveInfo, side: 'king' | 'queen'): Promise<void> {
@@ -425,6 +337,7 @@ export class Director implements FxDirector {
     const king = this.scene.getRig(e.kingSquare);
     const pos = this.scene.squareToWorld(e.kingSquare);
     this.sfx.play('check');
+    const release = await this.duels.checkStance(e);
     this.worried = e.kingSquare;
     king?.setPose('worried');
     king?.setAura('#ff2a4f', 1.4);
@@ -445,66 +358,15 @@ export class Director implements FxDirector {
     this.particles.emit({ at: pos.clone().setY(pos.y + 1.4), count: 12, shape: Shape.circle, colors: ['#ff2a4f', '#ffb3c1'], speed: [0.3, 0.8], bias: new THREE.Vector3(0, 0.6, 0), life: [0.5, 1], size: [0.1, 0.18] });
     await Promise.all(tasks);
     attacker?.setAura(null);
+    release();
     this.scene.setPost({ aberration: 0 });
     if (!this.reduced) await this.clock.guard(this.scene.camera_reset({ duration: 0.5 }));
   }
 
   private async checkmate(e: Ev<'checkmate'>): Promise<void> {
-    const loser: Color = e.winner === 'w' ? 'b' : 'w';
-    const king = this.scene.getRig(e.kingSquare);
-    const pos = this.scene.squareToWorld(e.kingSquare);
-    const hit = pos.clone().setY(pos.y + 0.7);
-    const win = SIDE[e.winner];
     this.worried = null;
-
-    // 1. Slow-mo push-in on the doomed king.
-    if (!this.reduced) {
-      this.setSlowMo(0.35);
-      void this.clock.guard(this.scene.camera_focus(pos, { distance: 5.5, duration: 0.9 }));
-      void this.ui.speedLines(1.2, 'rgba(255,255,255,0.9)', this.screen(pos));
-      this.scene.setPost({ vignette: 1, saturation: 0.7 });
-    }
-    king?.setPose('worried');
-    king?.setAura('#ff2a4f', 2);
-    await this.clock.wait(this.reduced ? 0.2 : 0.35);
-
-    // 2. Double impact frames + crescent strike.
-    this.sfx.play('slash');
-    void this.shapes.slash(hit, win.accent, 1.3, -0.5);
-    await this.ui.impactFrame();
-    await this.clock.wait(0.06);
-    void this.shapes.slash(hit, win.main, 1.2, 1.2);
-    await this.ui.impactFrame();
-    this.sfx.play('mate');
-    void this.shapes.shockwave(pos, win.accent, 4, 0.9);
-    this.particles.emit({ at: hit, count: 90, shape: Shape.spark, colors: [win.accent, '#ffffff', win.main], speed: [3, 8], drag: 2.5, life: [0.4, 0.9], size: [0.35, 0.7] });
-    if (!this.reduced) this.scene.camera_shake(0.25, 0.6);
-    void this.ui.flash('#ffffff', 0.7, 600);
-
-    // 3. King faints; back to normal speed.
-    king?.setAura(null);
-    const faint = king ? this.clock.guard(king.setPose('faint')) : Promise.resolve();
-    await this.clock.wait(0.25);
-    this.setSlowMo(1);
-    this.scene.setPost({ saturation: 1, vignette: 0.5 });
-
-    // 4. Banner + winners cheer + confetti petals.
-    const banner = this.ui.banner('CHECKMATE', { kanji: '詰み', sub: `${win.name} WINS`, hold: 2.4 });
-    for (const { sq, piece } of this.occupied(e.state)) {
-      if (piece.color !== e.winner) continue;
-      const rig = this.scene.getRig(sq);
-      if (!rig) continue;
-      rig.faceTowards(pos);
-      void this.clock.wait(Math.random() * 0.3).then(() => rig.setPose('victory'));
-    }
-    for (const { sq, piece } of this.occupied(e.state)) {
-      if (piece.color === loser && sq !== e.kingSquare) this.scene.getRig(sq)?.setPose('worried');
-    }
-    this.confetti(e.winner, 4);
-    await faint;
-    if (!this.reduced) void this.clock.guard(this.scene.camera_reset({ duration: 1.2 }));
-    await banner;
-    this.scene.setPost({ vignette: 0 });
+    await this.duels.checkmate(e);
+    this.confetti(e.winner, 3);
   }
 
   private async drawn(title: string, kanji: string, sub: string): Promise<void> {

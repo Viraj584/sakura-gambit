@@ -2,14 +2,14 @@ import { createTimeline } from 'animejs';
 import type { BoardScene, Color, CreateBoardScene, CreateFxDirector, FxDirector, PieceType } from '../contracts';
 import { createGameEngine } from '../game';
 import { flatBoard, glyph, names, quietFx, type PlayBoard } from './stubs';
-import { shrineLandscape } from './landscape';
+import { battlefieldLandscape } from './landscape';
 
 // Vite includes each team's entry point as soon as it exists.
 const scenes = import.meta.glob<{ createBoardScene: CreateBoardScene }>('../scene/index.ts', { eager:true });
 const directors = import.meta.glob<{ createFxDirector: CreateFxDirector }>('../fx/index.ts', { eager:true });
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const btn = (id: string) => el<HTMLButtonElement>(id);
-const sideName = { w:'Dawn', b:'Dusk' };
+const sideName = { w:'Crimson Sun', b:'Indigo Moon' };
 const reasons = { insufficient:'Insufficient material', threefold:'Threefold repetition', 'fifty-move':'Fifty-move rule', agreement:'By agreement', stalemate:'Stalemate' };
 
 export function mountApp() {
@@ -21,7 +21,7 @@ export function mountApp() {
   const players = { w:'Player 1', b:'Player 2' };
   const dialog = el<HTMLDialogElement>('dialog');
   const quality = () => ({ tier: matchMedia('(max-width: 800px)').matches ? 'low' as const : 'high' as const, reducedMotion: reduced });
-  el('art').innerHTML = shrineLandscape();
+  el('art').innerHTML = battlefieldLandscape();
   function enter(targets: string) {
     if (reduced) return;
     createTimeline().add(targets, { opacity:[0,1], translateY:[12,0], duration:420, ease:'outQuad', delay:(_,i) => (i ?? 0)*45 });
@@ -34,7 +34,7 @@ export function mountApp() {
     enter('.dialog-inner > *');
   }
   btn('help').onclick = () => {
-    modal('How to play','<p>Share the board with a friend. Dawn plays White and moves first.</p><p>Select a piece, then a highlighted square to move. Trap the opposing king in checkmate to win.</p><p>Click the arena or press Space to skip a cinematic.</p><button class="primary" id="close">Got it</button>');
+    modal('How to play','<p>Two commanders share one board. Crimson Sun plays White and moves first. Indigo Moon commands Black.</p><p>Select a piece, then a highlighted square to move. Trap the opposing king in checkmate to win.</p><p>Click the arena or press Space to skip a cinematic.</p><button class="primary" id="close">Got it</button>');
     btn('close').onclick = () => dialog.close();
   };
   function initBoard() {
@@ -59,8 +59,11 @@ export function mountApp() {
   }
   function render() {
     const state = engine.getState();
+    const crest = el('turn-mon');
+    crest.classList.toggle('moon', state.turn === 'b');
+    crest.querySelector('use')!.setAttribute('href', state.turn === 'w' ? '#mon-sun' : '#mon-moon');
     el('turn').textContent = players[state.turn];
-    el('status').textContent = sideName[state.turn] + (state.checkSquare ? ' · In check' : state.status === 'playing' ? ' to move' : ' · Match complete');
+    el('status').textContent = sideName[state.turn] + (state.status !== 'playing' ? ' · Duel complete' : state.checkSquare ? ' · In check' : ' to move');
     el('captures').replaceChildren(...(['w','b'] as const).map(color => {
       const row = document.createElement('div');
       row.textContent = sideName[color] + ' lost';
@@ -106,8 +109,10 @@ export function mountApp() {
   function showResult() {
     const state = engine.getState();
     if (state.status === 'playing') return;
+    const outcome = state.winner ? 'Checkmate · Victory for ' + sideName[state.winner]
+      : state.drawReason ? reasons[state.drawReason] : state.status === 'stalemate' ? 'Stalemate' : 'The duel ends in a draw.';
     modal(state.winner ? players[state.winner] + ' wins' : 'Draw',
-      '<p>' + (state.drawReason ? reasons[state.drawReason] : 'Checkmate') + '</p><button id="again" class="primary">Play again</button><button id="inspect">View board</button>');
+      '<p>' + outcome + '</p><button id="again" class="primary">Play again</button><button id="inspect">View board</button>');
     btn('again').onclick = () => { dialog.close(); void start(); };
     btn('inspect').onclick = () => dialog.close();
   }
@@ -160,8 +165,9 @@ export function mountApp() {
     } else if (selected) {
       const from = selected;
       if (engine.isPromotion(from,sq)) {
-        const cards = (['q','r','b','n'] as const).map(p => '<button class="card" data-piece="'+p+'"><strong>'+glyph[p]+'</strong>'+names[p]+'</button>').join('');
-        modal('Promote your pawn','<div class="cards">'+cards+'</div><button id="cancel">Cancel</button>');
+        const ranks = { q:'Onna-musha', r:'Yagura tower', b:'Sohei monk', n:'Horse rider' };
+        const cards = (['q','r','b','n'] as const).map(p => '<button class="card" data-piece="'+p+'"><strong aria-hidden="true">'+glyph[p]+'</strong>'+names[p]+'<small>'+ranks[p]+'</small></button>').join('');
+        modal('Promote your pawn','<p>Choose a new rank for your ashigaru.</p><div class="cards">'+cards+'</div><button id="cancel">Cancel</button>');
         btn('cancel').onclick = () => dialog.close();
         dialog.querySelectorAll<HTMLButtonElement>('[data-piece]').forEach(card => {
           card.onclick = () => { dialog.close(); move(from,sq,card.dataset.piece as PieceType); };
@@ -194,7 +200,7 @@ export function mountApp() {
     void start();
   };
   btn('restart').onclick = () => {
-    modal('Restart match?','<p>Start a fresh board with the same players.</p><button class="primary" id="confirm">Restart match</button><button id="cancel">Keep playing</button>');
+    modal('Restart match?','<p>Return both clans to their starting ranks for a new duel.</p><button class="primary" id="confirm">Restart match</button><button id="cancel">Keep playing</button>');
     btn('confirm').onclick = () => { dialog.close(); void start(); };
     btn('cancel').onclick = () => dialog.close();
   };
