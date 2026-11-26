@@ -2,21 +2,40 @@ import * as THREE from 'three';
 import type { Color, PiecePose } from '../contracts';
 import { PALETTES } from './palette';
 
-export type FaceExpression = 'happy' | 'determined' | 'hurt' | 'ko' | 'worried' | 'joyful';
+export type FaceExpression =
+  | 'happy'
+  | 'determined'
+  | 'fierce'
+  | 'hurt'
+  | 'ko'
+  | 'worried'
+  | 'terrified'
+  | 'joyful';
 
 export function poseToExpression(pose: PiecePose): FaceExpression {
   switch (pose) {
     case 'idle':
+    case 'bow':
       return 'happy';
     case 'selected':
-    case 'attack':
+    case 'guard':
+    case 'parry':
       return 'determined';
+    case 'attack':
+    case 'charge':
+    case 'strike':
+    case 'menace':
+      return 'fierce';
     case 'hit':
+    case 'stagger':
       return 'hurt';
     case 'faint':
+    case 'death':
       return 'ko';
     case 'worried':
       return 'worried';
+    case 'cower':
+      return 'terrified';
     case 'victory':
       return 'joyful';
   }
@@ -69,7 +88,7 @@ function drawAnimeEye(
   ctx.fillRect(-rx, -ry, rx * 2, ry * 0.65);
 
   // Deep pupil core
-  ctx.fillStyle = '#1d102a';
+  ctx.fillStyle = '#1b0d1f';
   ctx.beginPath();
   ctx.ellipse(0, 3, rx * 0.36 * pupilScale, ry * 0.44 * pupilScale, 0, 0, Math.PI * 2);
   ctx.fill();
@@ -95,12 +114,12 @@ function drawAnimeEye(
 
   // Bold anime upper eyelash arch
   ctx.strokeStyle = '#241328';
-  ctx.lineWidth = sharp ? 8 : 7;
+  ctx.lineWidth = sharp ? 8.5 : 7;
   ctx.lineCap = 'round';
   ctx.beginPath();
   if (sharp) {
-    ctx.moveTo(-rx * 1.12, -ry * 0.18);
-    ctx.quadraticCurveTo(0, -ry * 1.18, rx * 1.15, -ry * 0.3);
+    ctx.moveTo(-rx * 1.14, -ry * 0.22);
+    ctx.quadraticCurveTo(0, -ry * 1.12, rx * 1.16, -ry * 0.32);
   } else {
     ctx.moveTo(-rx * 1.08, -ry * 0.08);
     ctx.quadraticCurveTo(0, -ry * 1.24, rx * 1.12, -ry * 0.12);
@@ -113,6 +132,26 @@ function drawAnimeEye(
   ctx.arc(0, 0, rx * 0.9, Math.PI * 0.24, Math.PI * 0.76);
   ctx.stroke();
 
+  ctx.restore();
+}
+
+function drawSweatDrop(ctx: CanvasRenderingContext2D, x: number, y: number, scale = 1): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#7be0ff';
+  ctx.strokeStyle = '#1b548a';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(0, -24);
+  ctx.bezierCurveTo(16, 2, 14, 22, 0, 22);
+  ctx.bezierCurveTo(-14, 22, -16, 2, 0, -24);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.ellipse(-4.5, 6, 3.2, 5.8, -0.3, 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 }
 
@@ -153,13 +192,25 @@ function paintAnimeFace(color: Color, expr: FaceExpression): THREE.CanvasTexture
   const rightX = 180;
   const eyeY = 126;
 
-  // Worried forehead anime gloom gradient
-  if (expr === 'worried') {
-    const gloom = ctx.createLinearGradient(0, 20, 0, 118);
-    gloom.addColorStop(0, 'rgba(55, 80, 175, 0.55)');
+  // Worried / terrified forehead anime gloom gradient
+  if (expr === 'worried' || expr === 'terrified') {
+    const gloom = ctx.createLinearGradient(0, 12, 0, expr === 'terrified' ? 148 : 118);
+    gloom.addColorStop(0, expr === 'terrified' ? 'rgba(35, 52, 148, 0.78)' : 'rgba(55, 80, 175, 0.55)');
     gloom.addColorStop(1, 'rgba(55, 80, 175, 0)');
     ctx.fillStyle = gloom;
-    ctx.fillRect(0, 0, size, 125);
+    ctx.fillRect(0, 0, size, expr === 'terrified' ? 152 : 125);
+
+    if (expr === 'terrified') {
+      // Vertical manga dread lines across brow
+      ctx.strokeStyle = 'rgba(28, 36, 96, 0.55)';
+      ctx.lineWidth = 3;
+      for (let x = 24; x <= 232; x += 14) {
+        ctx.beginPath();
+        ctx.moveTo(x, 12);
+        ctx.lineTo(x, 66 + (x % 28));
+        ctx.stroke();
+      }
+    }
   }
 
   // Blush
@@ -167,11 +218,11 @@ function paintAnimeFace(color: Color, expr: FaceExpression): THREE.CanvasTexture
     drawBlush(ctx, pal.blush, expr === 'joyful');
   }
 
-  // Eyes by expression
+  // Eyes & mouth by expression
   if (expr === 'happy') {
     drawAnimeEye(ctx, leftX, eyeY, 27, 32, pal.eyeMain, pal.eyeDeep, pal.eyeAccent);
     drawAnimeEye(ctx, rightX, eyeY, 27, 32, pal.eyeMain, pal.eyeDeep, pal.eyeAccent);
-    // Gentle eyebrows
+    // Gentle samurai eyebrows
     ctx.strokeStyle = '#382038';
     ctx.lineWidth = 4.5;
     ctx.lineCap = 'round';
@@ -182,16 +233,16 @@ function paintAnimeFace(color: Color, expr: FaceExpression): THREE.CanvasTexture
       ctx.quadraticCurveTo(cx, 70, cx + 18, 78);
       ctx.stroke();
     }
-    // Cute smile
+    // Confident warm smile
     ctx.strokeStyle = '#5a263e';
     ctx.lineWidth = 4.5;
     ctx.beginPath();
     ctx.arc(128, 174, 15, Math.PI * 0.16, Math.PI * 0.84);
     ctx.stroke();
   } else if (expr === 'determined') {
-    drawAnimeEye(ctx, leftX, eyeY + 2, 27, 29, pal.eyeMain, pal.eyeDeep, pal.eyeAccent, 0.92, true);
-    drawAnimeEye(ctx, rightX, eyeY + 2, 27, 29, pal.eyeMain, pal.eyeDeep, pal.eyeAccent, 0.92, true);
-    // Fierce angled eyebrows
+    drawAnimeEye(ctx, leftX, eyeY + 2, 27, 28, pal.eyeMain, pal.eyeDeep, pal.eyeAccent, 0.92, true);
+    drawAnimeEye(ctx, rightX, eyeY + 2, 27, 28, pal.eyeMain, pal.eyeDeep, pal.eyeAccent, 0.92, true);
+    // Angled warrior eyebrows
     ctx.strokeStyle = '#241328';
     ctx.lineWidth = 6.5;
     ctx.lineCap = 'round';
@@ -201,30 +252,63 @@ function paintAnimeFace(color: Color, expr: FaceExpression): THREE.CanvasTexture
     ctx.moveTo(rightX + 24, 72);
     ctx.lineTo(rightX - 24, 88);
     ctx.stroke();
-    // Confident battle mouth
+    // Focused battle mouth
     ctx.fillStyle = '#c84b6b';
     ctx.strokeStyle = '#3a1729';
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.moveTo(111, 176);
     ctx.quadraticCurveTo(128, 170, 145, 176);
-    ctx.quadraticCurveTo(143, 198, 128, 198);
-    ctx.quadraticCurveTo(113, 198, 111, 176);
+    ctx.quadraticCurveTo(143, 196, 128, 196);
+    ctx.quadraticCurveTo(113, 196, 111, 176);
     ctx.fill();
     ctx.stroke();
+  } else if (expr === 'fierce') {
+    // Sharp battle-glare narrowed eyes with blazing iris focus
+    drawAnimeEye(ctx, leftX, eyeY + 4, 28, 24, pal.eyeMain, pal.eyeDeep, '#fff2b0', 0.78, true);
+    drawAnimeEye(ctx, rightX, eyeY + 4, 28, 24, pal.eyeMain, pal.eyeDeep, '#fff2b0', 0.78, true);
+    // Steeply furrowing samurai battle brows
+    ctx.strokeStyle = '#1b0d1e';
+    ctx.lineWidth = 8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(leftX - 28, 66);
+    ctx.lineTo(leftX + 28, 96);
+    ctx.moveTo(rightX + 28, 66);
+    ctx.lineTo(rightX - 28, 96);
+    ctx.stroke();
+    // Intense kiai battle-shout / gritted fangs mouth
+    ctx.fillStyle = '#b92d46';
+    ctx.strokeStyle = '#2c0f1d';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(100, 174);
+    ctx.quadraticCurveTo(128, 166, 156, 174);
+    ctx.quadraticCurveTo(154, 206, 128, 206);
+    ctx.quadraticCurveTo(102, 206, 100, 174);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // White clenched upper teeth bar
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(106, 176);
+    ctx.quadraticCurveTo(128, 170, 150, 176);
+    ctx.lineTo(148, 185);
+    ctx.quadraticCurveTo(128, 181, 108, 185);
+    ctx.closePath();
+    ctx.fill();
   } else if (expr === 'hurt') {
     // Tight anime "> <" eyes
     ctx.strokeStyle = '#241328';
     ctx.lineWidth = 9;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    // Left ">"
     ctx.beginPath();
     ctx.moveTo(leftX - 24, eyeY - 22);
     ctx.lineTo(leftX + 18, eyeY);
     ctx.lineTo(leftX - 24, eyeY + 22);
     ctx.stroke();
-    // Right "<"
     ctx.beginPath();
     ctx.moveTo(rightX + 24, eyeY - 22);
     ctx.lineTo(rightX - 18, eyeY);
@@ -274,19 +358,7 @@ function paintAnimeFace(color: Color, expr: FaceExpression): THREE.CanvasTexture
     ctx.quadraticCurveTo(rightX - 4, 80, rightX - 22, 68);
     ctx.stroke();
     // Large blue anime sweat drop on temple
-    ctx.fillStyle = '#73dbff';
-    ctx.strokeStyle = '#1b548a';
-    ctx.lineWidth = 3.5;
-    ctx.beginPath();
-    ctx.moveTo(218, 62);
-    ctx.bezierCurveTo(234, 88, 232, 108, 218, 108);
-    ctx.bezierCurveTo(204, 108, 202, 88, 218, 62);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.ellipse(213, 92, 3.5, 6, -0.3, 0, Math.PI * 2);
-    ctx.fill();
+    drawSweatDrop(ctx, 218, 86, 1.0);
     // Anxious wavy mouth
     ctx.strokeStyle = '#471e34';
     ctx.lineWidth = 4.5;
@@ -294,6 +366,45 @@ function paintAnimeFace(color: Color, expr: FaceExpression): THREE.CanvasTexture
     ctx.moveTo(108, 184);
     ctx.quadraticCurveTo(118, 174, 128, 184);
     ctx.quadraticCurveTo(138, 194, 148, 182);
+    ctx.stroke();
+  } else if (expr === 'terrified') {
+    // Huge panicked eyes with tiny shivering pinpoint pupils + terror rings
+    drawAnimeEye(ctx, leftX, eyeY, 29, 34, pal.eyeMain, pal.eyeDeep, pal.eyeAccent, 0.34);
+    drawAnimeEye(ctx, rightX, eyeY, 29, 34, pal.eyeMain, pal.eyeDeep, pal.eyeAccent, 0.34);
+    // Trembling concentric shock rings inside sclera
+    ctx.strokeStyle = 'rgba(40, 26, 66, 0.45)';
+    ctx.lineWidth = 2.2;
+    for (const cx of [leftX, rightX]) {
+      ctx.beginPath();
+      ctx.arc(cx, eyeY + 2, 18, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // High panicked eyebrows
+    ctx.strokeStyle = '#1f1028';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(leftX - 26, 86);
+    ctx.quadraticCurveTo(leftX, 74, leftX + 22, 58);
+    ctx.moveTo(rightX + 26, 86);
+    ctx.quadraticCurveTo(rightX, 74, rightX - 22, 58);
+    ctx.stroke();
+    // Multiple anime sweat drops flying off temples!
+    drawSweatDrop(ctx, 224, 80, 1.05);
+    drawSweatDrop(ctx, 206, 118, 0.68);
+    drawSweatDrop(ctx, 32, 92, 0.82);
+    // Wide shaking panicked scream mouth
+    ctx.fillStyle = '#a83354';
+    ctx.strokeStyle = '#2d0f20';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(98, 182);
+    ctx.bezierCurveTo(110, 166, 120, 174, 128, 168);
+    ctx.bezierCurveTo(136, 174, 146, 166, 158, 182);
+    ctx.bezierCurveTo(152, 206, 138, 198, 128, 204);
+    ctx.bezierCurveTo(118, 198, 104, 206, 98, 182);
+    ctx.closePath();
+    ctx.fill();
     ctx.stroke();
   } else if (expr === 'joyful') {
     // Happy curved "^ ^" eyes
@@ -307,7 +418,10 @@ function paintAnimeFace(color: Color, expr: FaceExpression): THREE.CanvasTexture
     }
     // Star sparkles beside eyes
     ctx.fillStyle = '#ffd966';
-    for (const [sx, sy] of [[34, 98], [222, 98]]) {
+    for (const [sx, sy] of [
+      [34, 98],
+      [222, 98],
+    ]) {
       ctx.beginPath();
       for (let i = 0; i < 8; i++) {
         const r = i % 2 === 0 ? 12 : 4;
@@ -339,116 +453,14 @@ function paintAnimeFace(color: Color, expr: FaceExpression): THREE.CanvasTexture
   return tex;
 }
 
-function paintMechaVisor(color: Color, expr: FaceExpression): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const pal = PALETTES[color];
-
-  // Dark glass visor background
-  ctx.fillStyle = '#120e24';
-  ctx.fillRect(0, 0, size, size);
-
-  // Subtle scanlines
-  ctx.fillStyle = 'rgba(255,255,255,0.05)';
-  for (let y = 0; y < size; y += 8) ctx.fillRect(0, y, size, 2);
-
-  const glowColor = expr === 'worried' || expr === 'hurt' ? '#ff4a6e' : expr === 'ko' ? '#ff944d' : pal.eyeMain;
-  ctx.strokeStyle = glowColor;
-  ctx.fillStyle = glowColor;
-  ctx.shadowColor = glowColor;
-  ctx.shadowBlur = 18;
-  ctx.lineWidth = 12;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  const lx = 78;
-  const rx = 178;
-  const cy = 128;
-
-  if (expr === 'happy') {
-    // Glowing rounded LED eyes
-    ctx.beginPath();
-    ctx.roundRect(lx - 26, cy - 30, 52, 60, 22);
-    ctx.roundRect(rx - 26, cy - 30, 52, 60, 22);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(lx - 8, cy - 12, 8, 0, Math.PI * 2);
-    ctx.arc(rx - 8, cy - 12, 8, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (expr === 'determined') {
-    // Fierce angled mecha optics
-    ctx.beginPath();
-    ctx.moveTo(lx - 30, cy - 26);
-    ctx.lineTo(lx + 28, cy - 6);
-    ctx.lineTo(lx + 22, cy + 22);
-    ctx.lineTo(lx - 26, cy + 16);
-    ctx.closePath();
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(rx + 30, cy - 26);
-    ctx.lineTo(rx - 28, cy - 6);
-    ctx.lineTo(rx - 22, cy + 22);
-    ctx.lineTo(rx + 26, cy + 16);
-    ctx.closePath();
-    ctx.fill();
-  } else if (expr === 'hurt') {
-    ctx.beginPath();
-    ctx.moveTo(lx - 26, cy - 24);
-    ctx.lineTo(lx + 22, cy);
-    ctx.lineTo(lx - 26, cy + 24);
-    ctx.moveTo(rx + 26, cy - 24);
-    ctx.lineTo(rx - 22, cy);
-    ctx.lineTo(rx + 26, cy + 24);
-    ctx.stroke();
-  } else if (expr === 'ko') {
-    for (const cx of [lx, rx]) {
-      ctx.beginPath();
-      ctx.moveTo(cx - 24, cy - 24);
-      ctx.lineTo(cx + 24, cy + 24);
-      ctx.moveTo(cx + 24, cy - 24);
-      ctx.lineTo(cx - 24, cy + 24);
-      ctx.stroke();
-    }
-  } else if (expr === 'worried') {
-    // Wide alert rings + warning exclamation
-    ctx.lineWidth = 8;
-    ctx.beginPath();
-    ctx.arc(lx, cy, 24, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(rx, cy, 24, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(lx, cy, 8, 0, Math.PI * 2);
-    ctx.arc(rx, cy, 8, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (expr === 'joyful') {
-    // Happy "^ ^" LED arcs
-    for (const cx of [lx, rx]) {
-      ctx.beginPath();
-      ctx.arc(cx, cy + 14, 28, Math.PI * 1.12, Math.PI * 1.88);
-      ctx.stroke();
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
 export function createFaceAtlas(): FaceAtlas {
   const cache = new Map<string, THREE.CanvasTexture>();
   return {
-    getFace(color, expr, mecha = false) {
-      const key = `${color}:${expr}:${mecha ? 'm' : 'a'}`;
+    getFace(color, expr, _mecha = false) {
+      const key = `${color}:${expr}`;
       let tex = cache.get(key);
       if (!tex) {
-        tex = mecha ? paintMechaVisor(color, expr) : paintAnimeFace(color, expr);
+        tex = paintAnimeFace(color, expr);
         cache.set(key, tex);
       }
       return tex;

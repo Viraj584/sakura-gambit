@@ -26,7 +26,7 @@ const AnimePostShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uAberration: { value: 0.0 },
-    uVignette: { value: 0.16 },
+    uVignette: { value: 0.18 },
     uFlash: { value: 0.0 },
     uSaturation: { value: 1.0 },
   },
@@ -66,10 +66,10 @@ const AnimePostShader = {
         col = mix(vec3(luma), col, max(0.0, uSaturation));
       }
 
-      // Anime twilight vignette
+      // Smoky crimson-black samurai dusk vignette
       if (uVignette > 0.001) {
         float vig = smoothstep(0.32, 0.96, dist);
-        vec3 vigTint = vec3(0.05, 0.02, 0.10);
+        vec3 vigTint = vec3(0.08, 0.02, 0.03);
         col = mix(col, vigTint, clamp(vig * uVignette * 0.88, 0.0, 0.92));
       }
 
@@ -83,7 +83,7 @@ const AnimePostShader = {
   `,
 };
 
-const BASE_VIGNETTE = 0.16;
+const BASE_VIGNETTE = 0.18;
 const DEFAULT_BLOOM = 0.22;
 
 export function createPostPipeline(
@@ -125,7 +125,9 @@ export function createPostPipeline(
 
     finalPass.uniforms.uAberration.value = quality.reducedMotion ? 0 : Math.max(0, state.aberration);
     finalPass.uniforms.uVignette.value = Math.min(1.2, BASE_VIGNETTE + Math.max(0, state.vignette) * 0.85);
-    finalPass.uniforms.uFlash.value = quality.reducedMotion ? Math.min(0.25, state.flash * 0.4) : Math.max(0, state.flash);
+    finalPass.uniforms.uFlash.value = quality.reducedMotion
+      ? Math.min(0.25, state.flash * 0.4)
+      : Math.max(0, state.flash);
     finalPass.uniforms.uSaturation.value = Math.max(0, state.saturation);
   }
 
@@ -151,7 +153,6 @@ export function createPostPipeline(
   }
 
   function render(): void {
-    // On low tier with no active cinematic overrides, bypass composer for maximum FPS.
     const needsPost =
       quality.tier === 'high' ||
       state.aberration > 0.001 ||

@@ -5,6 +5,7 @@ import { poseToExpression } from './faces';
 import {
   PALETTES,
   createAnimeToonMaterial,
+  createClanMonTexture,
   createOutlineMaterial,
   createRigShaderUniforms,
   defaultFacingYaw,
@@ -15,6 +16,7 @@ import {
 export interface InternalPieceRig {
   readonly root: THREE.Group;
   readonly animGroup: THREE.Group;
+  readonly weaponTip: THREE.Object3D | null;
   readonly type: PieceType;
   readonly color: Color;
   square: Square;
@@ -56,17 +58,35 @@ interface RigParts {
   headGroup: THREE.Group;
   leftArm: THREE.Group;
   rightArm: THREE.Group;
-  extras: THREE.Object3D[]; // ribbons, tails, ofuda, sparkles, cape, wisp, etc.
-  orbitGroup?: THREE.Group;
+  leftLeg?: THREE.Group;
+  rightLeg?: THREE.Group;
+  weaponGroup: THREE.Group;
+  weaponTip: THREE.Object3D;
+  weaponBasePos: THREE.Vector3;
+  weaponBaseRot: THREE.Euler;
+  offhandGroup?: THREE.Group;
+  horseLegs?: THREE.Group[];
+  horseTail?: THREE.Object3D;
+  horseHead?: THREE.Object3D;
+  archerGroup?: THREE.Group;
+  archerArrow?: THREE.Object3D;
+  sashimonoFlag?: THREE.Object3D;
   capeMesh?: THREE.Object3D;
-  earLeft?: THREE.Object3D;
-  earRight?: THREE.Object3D;
-  tails?: THREE.Object3D[];
+  extras: THREE.Object3D[];
   faceMat: THREE.MeshToonMaterial;
-  mechaFace: boolean;
   shadowMeshes: THREE.Mesh[];
   materials: THREE.Material[];
 }
+
+const LOOPING_POSES = new Set<PiecePose>([
+  'idle',
+  'selected',
+  'worried',
+  'guard',
+  'charge',
+  'cower',
+  'menace',
+]);
 
 export function createPieceFactory(
   gradientMap: THREE.DataTexture,
@@ -74,20 +94,41 @@ export function createPieceFactory(
 ): PieceFactory {
   const geoPool = new GeometryPool();
 
+  // Shared clan mon textures (disposed with factory)
+  const monFlagTex: Record<Color, THREE.Texture> = {
+    w: createClanMonTexture('w', 'flag'),
+    b: createClanMonTexture('b', 'flag'),
+  };
+  const monEmblemTex: Record<Color, THREE.Texture> = {
+    w: createClanMonTexture('w', 'emblem'),
+    b: createClanMonTexture('b', 'emblem'),
+  };
+
   // Common cached geometries
-  const gPedestal = () => geoPool.get('ped', () => new THREE.CylinderGeometry(0.37, 0.41, 0.09, 20));
-  const gPedRing = () => geoPool.get('pedRing', () => new THREE.TorusGeometry(0.38, 0.025, 8, 24));
-  const gHead = () => geoPool.get('head', () => new THREE.SphereGeometry(0.27, 20, 16));
+  const gPedestal = () => geoPool.get('ped', () => new THREE.CylinderGeometry(0.38, 0.42, 0.085, 20));
+  const gPedRing = () => geoPool.get('pedRing', () => new THREE.TorusGeometry(0.39, 0.024, 8, 24));
+  const gHead = () => geoPool.get('head', () => new THREE.SphereGeometry(0.255, 18, 14));
   const gFacePatch = () =>
     geoPool.get(
       'facePatch',
-      () => new THREE.SphereGeometry(0.276, 18, 14, Math.PI * 0.14, Math.PI * 0.72, Math.PI * 0.25, Math.PI * 0.52),
+      () =>
+        new THREE.SphereGeometry(
+          0.261,
+          16,
+          12,
+          Math.PI * 0.14,
+          Math.PI * 0.72,
+          Math.PI * 0.25,
+          Math.PI * 0.52,
+        ),
     );
-  const gArm = () => geoPool.get('arm', () => new THREE.CapsuleGeometry(0.068, 0.14, 6, 10));
-  const gHand = () => geoPool.get('hand', () => new THREE.SphereGeometry(0.068, 10, 8));
-  const gFoot = () => geoPool.get('foot', () => new THREE.SphereGeometry(0.085, 10, 8));
-  const gHairCap = () => geoPool.get('hairCap', () => new THREE.SphereGeometry(0.292, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.56));
-  const gBang = () => geoPool.get('bang', () => new THREE.ConeGeometry(0.085, 0.18, 7));
+  const gArm = () => geoPool.get('arm', () => new THREE.CapsuleGeometry(0.062, 0.13, 6, 10));
+  const gHand = () => geoPool.get('hand', () => new THREE.SphereGeometry(0.062, 10, 8));
+  const gLeg = () => geoPool.get('leg', () => new THREE.CapsuleGeometry(0.06, 0.11, 5, 8));
+  const gFoot = () => geoPool.get('foot', () => new THREE.BoxGeometry(0.11, 0.07, 0.16));
+  const gHairCap = () =>
+    geoPool.get('hairCap', () => new THREE.SphereGeometry(0.276, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56));
+  const gBang = () => geoPool.get('bang', () => new THREE.ConeGeometry(0.075, 0.16, 6));
 
   function makeBuilder(
     color: Color,
@@ -102,7 +143,13 @@ export function createPieceFactory(
       hex: THREE.ColorRepresentation,
       emissive: THREE.ColorRepresentation = 0x000000,
       emissiveIntensity = 1,
-      extra?: Partial<{ transparent: boolean; opacity: number; side: THREE.Side; depthWrite: boolean }>,
+      extra?: Partial<{
+        map: THREE.Texture | null;
+        transparent: boolean;
+        opacity: number;
+        side: THREE.Side;
+        depthWrite: boolean;
+      }>,
     ) => {
       const m = createAnimeToonMaterial(gradientMap, uniforms, {
         color: hex,
@@ -116,14 +163,25 @@ export function createPieceFactory(
 
     const mPrimary = toon(pal.primary);
     const mSecondary = toon(pal.secondary);
-    const mMetal = toon(pal.metal, pal.metal, 0.22);
+    const mMetal = toon(pal.metal, pal.metal, 0.2);
     const mDark = toon(pal.dark);
+    const mSteel = toon(pal.steel, pal.steel, 0.16);
+    const mWood = toon(pal.wood);
+    const mHorse = toon(pal.horse);
     const mHair = toon(pal.hair);
     const mSkin = toon(pal.skin);
-    const mGlow = toon(pal.glow, pal.glow, 1.35);
+    const mGlow = toon(pal.glow, pal.glow, 1.15);
     const mPed = toon(pal.pedestalBase);
-    const mPedRing = toon(pal.pedestalRing, pal.pedestalRing, 0.35);
-    const mOutline = createOutlineMaterial(pal.outline, uniforms, 0.022);
+    const mPedRing = toon(pal.pedestalRing, pal.pedestalRing, 0.3);
+    const mFlag = toon(0xffffff, 0x000000, 0, {
+      map: monFlagTex[color],
+      side: THREE.DoubleSide,
+    });
+    const mEmblem = toon(0xffffff, 0x000000, 0, {
+      map: monEmblemTex[color],
+      side: THREE.DoubleSide,
+    });
+    const mOutline = createOutlineMaterial(pal.outline, uniforms, 0.02);
     materials.push(mOutline);
 
     function addPart(
@@ -167,11 +225,16 @@ export function createPieceFactory(
       mSecondary,
       mMetal,
       mDark,
+      mSteel,
+      mWood,
+      mHorse,
       mHair,
       mSkin,
       mGlow,
       mPed,
       mPedRing,
+      mFlag,
+      mEmblem,
       addPart,
     };
   }
@@ -184,12 +247,12 @@ export function createPieceFactory(
   ): RigParts {
     const b = makeBuilder(color, uniforms, shadowsEnabled);
     const bodyGroup = new THREE.Group();
-    bodyGroup.name = `Chibi_${color}_${type}`;
+    bodyGroup.name = `Samurai_${color}_${type}`;
 
-    // Ground pedestal disc
-    b.addPart(bodyGroup, gPedestal(), b.mPed, { pos: [0, 0.045, 0], outline: false });
+    // Lacquered pedestal base disc
+    b.addPart(bodyGroup, gPedestal(), b.mPed, { pos: [0, 0.042, 0], outline: false });
     b.addPart(bodyGroup, gPedRing(), b.mPedRing, {
-      pos: [0, 0.09, 0],
+      pos: [0, 0.086, 0],
       rot: [Math.PI / 2, 0, 0],
       outline: false,
       castShadow: false,
@@ -198,729 +261,1041 @@ export function createPieceFactory(
     const headGroup = new THREE.Group();
     const leftArm = new THREE.Group();
     const rightArm = new THREE.Group();
-    const extras: THREE.Object3D[] = [];
-    let orbitGroup: THREE.Group | undefined;
+    let leftLeg: THREE.Group | undefined;
+    let rightLeg: THREE.Group | undefined;
+    const weaponGroup = new THREE.Group();
+    const weaponTip = new THREE.Object3D();
+    weaponTip.name = 'weaponTip';
+    let offhandGroup: THREE.Group | undefined;
+    let horseLegs: THREE.Group[] | undefined;
+    let horseTail: THREE.Object3D | undefined;
+    let horseHead: THREE.Object3D | undefined;
+    let archerGroup: THREE.Group | undefined;
+    let archerArrow: THREE.Object3D | undefined;
+    let sashimonoFlag: THREE.Object3D | undefined;
     let capeMesh: THREE.Object3D | undefined;
-    let earLeft: THREE.Object3D | undefined;
-    let earRight: THREE.Object3D | undefined;
-    let tails: THREE.Object3D[] | undefined;
+    const extras: THREE.Object3D[] = [];
 
-    const mechaFace = type === 'r';
     const faceMat = createAnimeToonMaterial(gradientMap, uniforms, {
       color: 0xffffff,
-      map: faceAtlas.getFace(color, 'happy', mechaFace),
-      transparent: !mechaFace,
-      emissive: mechaFace ? 0xffffff : 0x000000,
-      emissiveIntensity: mechaFace ? 0.55 : 0,
-      depthWrite: mechaFace,
+      map: faceAtlas.getFace(color, 'happy', false),
+      transparent: true,
+      depthWrite: false,
     });
     b.materials.push(faceMat);
 
-    // Helper: standard chibi head + anime face + side hair tufts
-    const buildChibiHead = (y: number, headScale = 1) => {
-      headGroup.position.set(0, y, 0);
+    // Helper: chibi head with anime face & hair
+    const buildChibiHead = (parent: THREE.Object3D, y: number, z = 0, headScale = 1, withBangs = true) => {
+      headGroup.position.set(0, y, z);
       headGroup.scale.setScalar(headScale);
-      bodyGroup.add(headGroup);
+      parent.add(headGroup);
 
       b.addPart(headGroup, gHead(), b.mSkin);
-      // Curved faceplate
       const faceMesh = new THREE.Mesh(gFacePatch(), faceMat);
       faceMesh.castShadow = false;
       faceMesh.receiveShadow = false;
       headGroup.add(faceMesh);
 
-      // Hair crown
       b.addPart(headGroup, gHairCap(), b.mHair, { pos: [0, 0.02, -0.02], rot: [-0.18, 0, 0] });
-      // Back hair volume
       b.addPart(
         headGroup,
-        geoPool.get('backHair', () => new THREE.SphereGeometry(0.26, 14, 12)),
+        geoPool.get('backHair', () => new THREE.SphereGeometry(0.245, 14, 10)),
         b.mHair,
-        { pos: [0, -0.02, -0.08], scale: [1.02, 0.96, 0.9] },
+        { pos: [0, -0.02, -0.07], scale: [1.0, 0.95, 0.88] },
       );
-      // Anime front bangs
-      for (const [bx, bz, rz] of [
-        [-0.14, 0.22, 0.28],
-        [0, 0.24, 0.0],
-        [0.14, 0.22, -0.28],
-      ] as [number, number, number][]) {
-        b.addPart(headGroup, gBang(), b.mHair, {
-          pos: [bx, 0.14, bz],
-          rot: [Math.PI + 0.35, 0, rz],
-        });
+
+      if (withBangs) {
+        for (const [bx, bz, rz] of [
+          [-0.13, 0.2, 0.28],
+          [0, 0.22, 0.0],
+          [0.13, 0.2, -0.28],
+        ] as [number, number, number][]) {
+          b.addPart(headGroup, gBang(), b.mHair, {
+            pos: [bx, 0.13, bz],
+            rot: [Math.PI + 0.35, 0, rz],
+          });
+        }
       }
     };
 
-    // Helper: chibi feet
-    const addFeet = (y = 0.14, spread = 0.11) => {
-      for (const sx of [-1, 1]) {
-        b.addPart(bodyGroup, gFoot(), b.mDark, {
-          pos: [sx * spread, y, 0.03],
-          scale: [0.95, 0.65, 1.25],
-        });
+    // Helper: articulated samurai legs
+    const addLegs = (hipY = 0.23, spread = 0.11, mat: THREE.Material = b.mDark) => {
+      leftLeg = new THREE.Group();
+      rightLeg = new THREE.Group();
+      leftLeg.position.set(-spread, hipY, 0);
+      rightLeg.position.set(spread, hipY, 0);
+      bodyGroup.add(leftLeg, rightLeg);
+
+      for (const leg of [leftLeg, rightLeg]) {
+        b.addPart(leg, gLeg(), mat, { pos: [0, -0.06, 0] });
+        b.addPart(leg, gFoot(), b.mDark, { pos: [0, -0.14, 0.03] });
       }
     };
 
-    // Helper: standard chibi arms
-    const addArms = (shoulderY: number, spread: number, mat: THREE.Material) => {
-      leftArm.position.set(-spread, shoulderY, 0);
-      rightArm.position.set(spread, shoulderY, 0);
-      bodyGroup.add(leftArm, rightArm);
-      b.addPart(leftArm, gArm(), mat, { pos: [0, -0.1, 0.02], rot: [0.2, 0, 0.22] });
-      b.addPart(leftArm, gHand(), b.mSkin, { pos: [-0.03, -0.2, 0.06] });
-      b.addPart(rightArm, gArm(), mat, { pos: [0, -0.1, 0.02], rot: [0.2, 0, -0.22] });
-      b.addPart(rightArm, gHand(), b.mSkin, { pos: [0.03, -0.2, 0.06] });
+    // Helper: articulated arms with optional shoulder sode plates
+    const addArms = (
+      parent: THREE.Object3D,
+      shoulderY: number,
+      spread: number,
+      mat: THREE.Material,
+      z = 0,
+      withSode = false,
+      sodeMat: THREE.Material = b.mPrimary,
+    ) => {
+      leftArm.position.set(-spread, shoulderY, z);
+      rightArm.position.set(spread, shoulderY, z);
+      parent.add(leftArm, rightArm);
+
+      if (withSode) {
+        const sodeGeo = geoPool.get('sodePlate', () => new THREE.BoxGeometry(0.12, 0.18, 0.17));
+        b.addPart(leftArm, sodeGeo, sodeMat, { pos: [-0.04, 0.01, 0], rot: [0, 0, 0.26] });
+        b.addPart(rightArm, sodeGeo, sodeMat, { pos: [0.04, 0.01, 0], rot: [0, 0, -0.26] });
+      }
+
+      b.addPart(leftArm, gArm(), mat, { pos: [0, -0.09, 0.02], rot: [0.22, 0, 0.2] });
+      b.addPart(leftArm, gHand(), b.mSkin, { pos: [-0.025, -0.19, 0.06] });
+
+      b.addPart(rightArm, gArm(), mat, { pos: [0, -0.09, 0.02], rot: [0.22, 0, -0.2] });
+      b.addPart(rightArm, gHand(), b.mSkin, { pos: [0.025, -0.19, 0.06] });
     };
 
-    // ─────────────────── 1. PAWN — Ninja / Shinobi Apprentice ───────────────────
+    // Helper: small sashimono back-flag with clan mon (for pawns & knights)
+    const addSashimono = (parent: THREE.Object3D, x: number, y: number, z: number, scale = 1) => {
+      const poleGroup = new THREE.Group();
+      poleGroup.position.set(x, y, z);
+      poleGroup.scale.setScalar(scale);
+      // Vertical bamboo pole
+      b.addPart(
+        poleGroup,
+        geoPool.get('sashPole', () => new THREE.CylinderGeometry(0.014, 0.016, 0.86, 6)),
+        b.mWood,
+        { pos: [0, 0.36, 0], outline: false },
+      );
+      // Horizontal top crossbar
+      b.addPart(
+        poleGroup,
+        geoPool.get('sashBar', () => new THREE.CylinderGeometry(0.011, 0.011, 0.26, 6)),
+        b.mWood,
+        { pos: [0, 0.77, -0.13], rot: [Math.PI / 2, 0, 0], outline: false },
+      );
+      // Rectangular clan mon flag cloth (oriented along Z so readable from front/side/angle)
+      const clothPivot = new THREE.Group();
+      clothPivot.position.set(0, 0.56, -0.02);
+      b.addPart(
+        clothPivot,
+        geoPool.get('sashCloth', () => new THREE.BoxGeometry(0.016, 0.42, 0.26)),
+        b.mFlag,
+        { pos: [0, 0, -0.12], outline: false },
+      );
+      poleGroup.add(clothPivot);
+      parent.add(poleGroup);
+      sashimonoFlag = clothPivot;
+    };
+
+    // Helper: build curved katana inside weaponGroup
+    const buildKatanaWeapon = (length = 0.74) => {
+      // Wrapped hilt (tsuka)
+      b.addPart(
+        weaponGroup,
+        geoPool.get('katHilt', () => new THREE.CylinderGeometry(0.024, 0.024, 0.18, 8)),
+        b.mDark,
+        { pos: [0, -0.05, 0] },
+      );
+      // Pommel cap (kashira)
+      b.addPart(
+        weaponGroup,
+        geoPool.get('katPommel', () => new THREE.SphereGeometry(0.028, 8, 6)),
+        b.mMetal,
+        { pos: [0, -0.145, 0], outline: false },
+      );
+      // Guard (tsuba)
+      b.addPart(
+        weaponGroup,
+        geoPool.get('katTsuba', () => new THREE.CylinderGeometry(0.065, 0.065, 0.022, 12)),
+        b.mMetal,
+        { pos: [0, 0.05, 0] },
+      );
+      // Curved steel blade (lower + upper gently angled segment for samurai curve)
+      const lowerLen = length * 0.55;
+      const upperLen = length * 0.45;
+      b.addPart(
+        weaponGroup,
+        geoPool.get(`katLow_${length}`, () => new THREE.BoxGeometry(0.022, lowerLen, 0.044)),
+        b.mSteel,
+        { pos: [0, 0.06 + lowerLen * 0.5, 0] },
+      );
+      b.addPart(
+        weaponGroup,
+        geoPool.get(`katUp_${length}`, () => new THREE.BoxGeometry(0.018, upperLen, 0.036)),
+        b.mSteel,
+        { pos: [0, 0.06 + lowerLen + upperLen * 0.46, 0.028], rot: [0.14, 0, 0] },
+      );
+      // Pointed kissaki tip
+      b.addPart(
+        weaponGroup,
+        geoPool.get('katTipGeo', () => new THREE.ConeGeometry(0.022, 0.09, 4)),
+        b.mSteel,
+        { pos: [0, 0.06 + length + 0.03, 0.062], rot: [0.18, 0, 0] },
+      );
+      weaponTip.position.set(0, 0.06 + length + 0.08, 0.072);
+      weaponGroup.add(weaponTip);
+    };
+
+    // Helper: build naginata polearm inside weaponGroup
+    const buildNaginataWeapon = (shaftLen = 0.86, bladeLen = 0.36, ornate = false) => {
+      b.addPart(
+        weaponGroup,
+        geoPool.get(`nagShaft_${shaftLen}`, () => new THREE.CylinderGeometry(0.022, 0.026, shaftLen, 8)),
+        b.mWood,
+        { pos: [0, shaftLen * 0.32, 0] },
+      );
+      // Metal collar & tassel at base of blade
+      const collarY = shaftLen * 0.82;
+      b.addPart(
+        weaponGroup,
+        geoPool.get('nagCollar', () => new THREE.CylinderGeometry(0.036, 0.032, 0.07, 8)),
+        b.mMetal,
+        { pos: [0, collarY, 0] },
+      );
+      if (ornate) {
+        b.addPart(
+          weaponGroup,
+          geoPool.get('nagTassel', () => new THREE.ConeGeometry(0.048, 0.14, 7)),
+          b.mPrimary,
+          { pos: [0, collarY - 0.07, -0.03], rot: [-0.3, 0, 0] },
+        );
+      }
+      // Sweeping curved naginata glaive blade
+      b.addPart(
+        weaponGroup,
+        geoPool.get(`nagBlade_${bladeLen}`, () => new THREE.BoxGeometry(0.022, bladeLen * 0.72, 0.068)),
+        b.mSteel,
+        { pos: [0, collarY + bladeLen * 0.36, 0.015], rot: [0.08, 0, 0] },
+      );
+      b.addPart(
+        weaponGroup,
+        geoPool.get('nagBladeTip', () => new THREE.ConeGeometry(0.038, 0.16, 4)),
+        b.mSteel,
+        { pos: [0, collarY + bladeLen * 0.82, 0.045], rot: [0.24, 0, 0] },
+      );
+      weaponTip.position.set(0, collarY + bladeLen * 0.98, 0.068);
+      weaponGroup.add(weaponTip);
+    };
+
+    // ═══════════════════ 1. PAWN — Ashigaru Spearman ═══════════════════
     if (type === 'p') {
-      addFeet(0.14, 0.1);
-      // Compact shinobi tunic
+      addLegs(0.24, 0.1, b.mDark);
+
+      // Ashigaru lamellar cuirass (do) + pleated skirt tassets
       b.addPart(
         bodyGroup,
-        geoPool.get('pawnTorso', () => new THREE.CylinderGeometry(0.15, 0.22, 0.36, 14)),
+        geoPool.get('ashSkirt', () => new THREE.CylinderGeometry(0.17, 0.23, 0.16, 12)),
         b.mDark,
-        { pos: [0, 0.34, 0] },
+        { pos: [0, 0.27, 0] },
       );
-      // Colored vest trim & obi sash
       b.addPart(
         bodyGroup,
-        geoPool.get('pawnBelt', () => new THREE.CylinderGeometry(0.195, 0.205, 0.09, 14)),
-        b.mSecondary,
-        { pos: [0, 0.28, 0] },
-      );
-      // Fluffy shinobi neck scarf
-      b.addPart(
-        bodyGroup,
-        geoPool.get('scarf', () => new THREE.TorusGeometry(0.175, 0.065, 10, 18)),
-        b.mSecondary,
-        { pos: [0, 0.52, 0.01], rot: [Math.PI / 2, 0, 0] },
-      );
-      // Fluttering back scarf tail
-      const scarfTail = new THREE.Group();
-      scarfTail.position.set(0, 0.5, -0.16);
-      b.addPart(
-        scarfTail,
-        geoPool.get('scarfTail', () => new THREE.BoxGeometry(0.13, 0.05, 0.34)),
-        b.mSecondary,
-        { pos: [0, -0.08, -0.15], rot: [-0.45, 0, 0] },
-      );
-      bodyGroup.add(scarfTail);
-      extras.push(scarfTail);
-
-      addArms(0.46, 0.21, b.mDark);
-
-      // Kunai dagger in right hand
-      const kunai = new THREE.Group();
-      kunai.position.set(0.05, -0.2, 0.14);
-      kunai.rotation.set(Math.PI * 0.42, 0, -0.15);
-      b.addPart(
-        kunai,
-        geoPool.get('kunaiBlade', () => new THREE.ConeGeometry(0.05, 0.26, 4)),
+        geoPool.get('ashTorso', () => new THREE.CylinderGeometry(0.16, 0.19, 0.26, 12)),
         b.mPrimary,
-        { pos: [0, 0.16, 0] },
+        { pos: [0, 0.44, 0] },
       );
+      // Gold/silver trim waist obi
       b.addPart(
-        kunai,
-        geoPool.get('kunaiHandle', () => new THREE.CylinderGeometry(0.022, 0.022, 0.12, 8)),
+        bodyGroup,
+        geoPool.get('ashObi', () => new THREE.CylinderGeometry(0.195, 0.2, 0.065, 12)),
+        b.mMetal,
+        { pos: [0, 0.33, 0] },
+      );
+      // Neck guard collar
+      b.addPart(
+        bodyGroup,
+        geoPool.get('ashCollar', () => new THREE.TorusGeometry(0.15, 0.038, 8, 16)),
         b.mDark,
-        { pos: [0, -0.02, 0] },
-      );
-      b.addPart(
-        kunai,
-        geoPool.get('kunaiRing', () => new THREE.TorusGeometry(0.036, 0.01, 6, 12)),
-        b.mMetal,
-        { pos: [0, -0.1, 0] },
-      );
-      rightArm.add(kunai);
-
-      // Chibi head + iconic shinobi forehead headband + fluttering ribbons
-      buildChibiHead(0.76, 0.94);
-      b.addPart(
-        headGroup,
-        geoPool.get('headband', () => new THREE.TorusGeometry(0.275, 0.036, 8, 22)),
-        b.mSecondary,
-        { pos: [0, 0.1, 0], rot: [Math.PI / 2 - 0.12, 0, 0] },
-      );
-      // Shinobi metal brow plate
-      b.addPart(
-        headGroup,
-        geoPool.get('browPlate', () => new THREE.BoxGeometry(0.2, 0.085, 0.04)),
-        b.mMetal,
-        { pos: [0, 0.11, 0.27] },
-      );
-      // Spiky ninja hair tuft on top
-      for (const [sx, rz] of [
-        [-0.08, 0.4],
-        [0, 0],
-        [0.09, -0.35],
-      ] as [number, number][]) {
-        b.addPart(
-          headGroup,
-          geoPool.get('ninjaSpike', () => new THREE.ConeGeometry(0.07, 0.2, 6)),
-          b.mHair,
-          { pos: [sx, 0.31, -0.02], rot: [-0.25, 0, rz] },
-        );
-      }
-      // Twin fluttering headband tails sticking out the back (strong silhouette!)
-      const ribbonGeo = geoPool.get('hbRibbon', () => new THREE.BoxGeometry(0.075, 0.022, 0.34));
-      for (const sx of [-1, 1]) {
-        const rib = new THREE.Group();
-        rib.position.set(sx * 0.06, 0.11, -0.27);
-        rib.rotation.y = sx * 0.36;
-        b.addPart(rib, ribbonGeo, b.mSecondary, { pos: [0, -0.04, -0.15], rot: [-0.28, 0, sx * 0.15] });
-        headGroup.add(rib);
-        extras.push(rib);
-      }
-    }
-
-    // ─────────────────── 2. KNIGHT — Kitsune Fox-Spirit Warrior ───────────────────
-    else if (type === 'n') {
-      addFeet(0.14, 0.11);
-      // Shrine warrior haori body
-      b.addPart(
-        bodyGroup,
-        geoPool.get('kitTorso', () => new THREE.CylinderGeometry(0.15, 0.25, 0.44, 14)),
-        b.mPrimary,
-        { pos: [0, 0.38, 0] },
-      );
-      // Accent chest haori & sash
-      b.addPart(
-        bodyGroup,
-        geoPool.get('kitObi', () => new THREE.CylinderGeometry(0.21, 0.22, 0.11, 14)),
-        b.mSecondary,
-        { pos: [0, 0.31, 0] },
-      );
-      b.addPart(
-        bodyGroup,
-        geoPool.get('kitCollar', () => new THREE.TorusGeometry(0.16, 0.042, 8, 16)),
-        b.mMetal,
-        { pos: [0, 0.56, 0.01], rot: [Math.PI / 2, 0, 0] },
+        { pos: [0, 0.57, 0], rot: [Math.PI / 2, 0, 0] },
       );
 
-      addArms(0.51, 0.22, b.mPrimary);
+      // Small sashimono back-flag with clan mon!
+      addSashimono(bodyGroup, -0.08, 0.44, -0.2, 0.92);
 
-      // Curved spirit kodachi blade in right hand
-      const sword = new THREE.Group();
-      sword.position.set(0.05, -0.18, 0.14);
-      sword.rotation.set(0.55, 0.15, -0.25);
-      b.addPart(
-        sword,
-        geoPool.get('kitBlade', () => new THREE.BoxGeometry(0.045, 0.44, 0.022)),
-        b.mGlow,
-        { pos: [0, 0.26, 0] },
-      );
-      b.addPart(
-        sword,
-        geoPool.get('kitGuard', () => new THREE.CylinderGeometry(0.065, 0.065, 0.025, 10)),
-        b.mMetal,
-        { pos: [0, 0.04, 0] },
-      );
-      b.addPart(
-        sword,
-        geoPool.get('kitHilt', () => new THREE.CylinderGeometry(0.024, 0.024, 0.13, 8)),
-        b.mDark,
-        { pos: [0, -0.04, 0] },
-      );
-      rightArm.add(sword);
+      addArms(bodyGroup, 0.52, 0.21, b.mDark, 0, true, b.mPrimary);
 
-      // Three lush curved kitsune tails fanning behind (unmistakable silhouette!)
-      tails = [];
-      const tailBaseGeo = geoPool.get('tailBase', () => new THREE.SphereGeometry(0.11, 10, 8));
-      const tailMidGeo = geoPool.get('tailMid', () => new THREE.SphereGeometry(0.135, 10, 8));
-      const tailTipGeo = geoPool.get('tailTip', () => new THREE.ConeGeometry(0.11, 0.26, 10));
-      for (const [angY, tiltZ, lift] of [
-        [-0.58, 0.35, 0.0],
-        [0, 0, 0.1],
-        [0.58, -0.35, 0.0],
-      ] as [number, number, number][]) {
-        const tail = new THREE.Group();
-        tail.position.set(0, 0.24, -0.18);
-        tail.rotation.set(0.32, angY, tiltZ);
-        b.addPart(tail, tailBaseGeo, b.mPrimary, { pos: [0, 0.06, -0.1], scale: [0.9, 1.0, 1.3] });
-        b.addPart(tail, tailMidGeo, b.mPrimary, { pos: [0, 0.22 + lift, -0.22], scale: [1.0, 1.15, 1.25] });
-        b.addPart(tail, tailTipGeo, b.mSecondary, {
-          pos: [0, 0.42 + lift, -0.28],
-          rot: [-0.35, 0, 0],
-        });
-        bodyGroup.add(tail);
-        tails.push(tail);
-      }
-
-      // Floating glowing fox-fire wisp orbiting near shoulder
-      const wisp = new THREE.Group();
-      wisp.position.set(-0.34, 0.72, 0.08);
+      // Yari spear in right hand
+      weaponGroup.position.set(0.05, -0.18, 0.12);
+      weaponGroup.rotation.set(0.22, 0, -0.08);
       b.addPart(
-        wisp,
-        geoPool.get('foxWisp', () => new THREE.OctahedronGeometry(0.085, 1)),
-        b.mGlow,
-        { outline: false, castShadow: false },
-      );
-      bodyGroup.add(wisp);
-      extras.push(wisp);
-
-      // Chibi head + tall pointed kitsune fox ears!
-      buildChibiHead(0.84, 0.96);
-      const earOuterGeo = geoPool.get('foxEar', () => new THREE.ConeGeometry(0.11, 0.34, 8));
-      const earInnerGeo = geoPool.get('foxEarIn', () => new THREE.ConeGeometry(0.062, 0.24, 6));
-      for (const sx of [-1, 1]) {
-        const ear = new THREE.Group();
-        ear.position.set(sx * 0.16, 0.22, 0.02);
-        ear.rotation.set(0.1, sx * 0.18, -sx * 0.28);
-        b.addPart(ear, earOuterGeo, b.mPrimary, { pos: [0, 0.14, 0] });
-        b.addPart(ear, earInnerGeo, b.mSecondary, { pos: [0, 0.12, 0.045], outline: false });
-        headGroup.add(ear);
-        if (sx < 0) earLeft = ear;
-        else earRight = ear;
-      }
-      // Small fox-mask side ornament on temple
-      b.addPart(
-        headGroup,
-        geoPool.get('foxCharm', () => new THREE.OctahedronGeometry(0.065, 0)),
-        b.mMetal,
-        { pos: [0.24, 0.13, 0.1], scale: [0.6, 1.1, 1] },
-      );
-    }
-
-    // ─────────────────── 3. BISHOP — Shrine-Maiden Mage (Miko) ───────────────────
-    else if (type === 'b') {
-      // Wide flowing hakama skirt (classic miko silhouette)
-      b.addPart(
-        bodyGroup,
-        geoPool.get('mikoSkirt', () => new THREE.ConeGeometry(0.31, 0.44, 16)),
-        b.mSecondary,
-        { pos: [0, 0.3, 0] },
-      );
-      // Kimono upper torso
-      b.addPart(
-        bodyGroup,
-        geoPool.get('mikoTop', () => new THREE.CylinderGeometry(0.14, 0.19, 0.28, 14)),
-        b.mPrimary,
-        { pos: [0, 0.56, 0] },
-      );
-      // Wide obi bow at back
-      const bowGroup = new THREE.Group();
-      bowGroup.position.set(0, 0.45, -0.2);
-      const bowLoopGeo = geoPool.get('obiLoop', () => new THREE.SphereGeometry(0.095, 10, 8));
-      b.addPart(bowGroup, bowLoopGeo, b.mMetal, { pos: [-0.1, 0, 0], scale: [1.25, 0.85, 0.55] });
-      b.addPart(bowGroup, bowLoopGeo, b.mMetal, { pos: [0.1, 0, 0], scale: [1.25, 0.85, 0.55] });
-      bodyGroup.add(bowGroup);
-
-      // Wide kimono sleeves on arms
-      leftArm.position.set(-0.22, 0.58, 0);
-      rightArm.position.set(0.22, 0.58, 0);
-      bodyGroup.add(leftArm, rightArm);
-      const sleeveGeo = geoPool.get('mikoSleeve', () => new THREE.ConeGeometry(0.11, 0.28, 10));
-      b.addPart(leftArm, sleeveGeo, b.mPrimary, { pos: [-0.03, -0.12, 0.03], rot: [0.25, 0, 0.3] });
-      b.addPart(leftArm, gHand(), b.mSkin, { pos: [-0.06, -0.24, 0.08] });
-      b.addPart(rightArm, sleeveGeo, b.mPrimary, { pos: [0.03, -0.12, 0.03], rot: [0.25, 0, -0.3] });
-      b.addPart(rightArm, gHand(), b.mSkin, { pos: [0.06, -0.24, 0.08] });
-
-      // Tall sacred shakujo / mage staff with glowing crystal top
-      const staff = new THREE.Group();
-      staff.position.set(0.12, -0.18, 0.12);
-      b.addPart(
-        staff,
-        geoPool.get('staffPole', () => new THREE.CylinderGeometry(0.024, 0.028, 1.18, 10)),
-        b.mMetal,
-        { pos: [0, 0.34, 0] },
-      );
-      b.addPart(
-        staff,
-        geoPool.get('staffRing', () => new THREE.TorusGeometry(0.11, 0.02, 8, 18)),
-        b.mMetal,
-        { pos: [0, 0.96, 0] },
-      );
-      b.addPart(
-        staff,
-        geoPool.get('staffGem', () => new THREE.OctahedronGeometry(0.075, 0)),
-        b.mGlow,
-        { pos: [0, 0.96, 0], outline: false },
-      );
-      rightArm.add(staff);
-
-      // Orbiting floating glowing ofuda paper talismans!
-      orbitGroup = new THREE.Group();
-      orbitGroup.position.set(0, 0.68, 0);
-      const ofudaGeo = geoPool.get('ofuda', () => new THREE.BoxGeometry(0.11, 0.21, 0.016));
-      const ofudaStripeGeo = geoPool.get('ofudaStripe', () => new THREE.BoxGeometry(0.045, 0.14, 0.022));
-      for (let i = 0; i < 3; i++) {
-        const a = (i / 3) * Math.PI * 2;
-        const tal = new THREE.Group();
-        tal.position.set(Math.cos(a) * 0.4, (i - 1) * 0.08, Math.sin(a) * 0.4);
-        tal.rotation.y = -a + Math.PI / 2;
-        b.addPart(tal, ofudaGeo, b.mPrimary, { outline: false, castShadow: false });
-        b.addPart(tal, ofudaStripeGeo, b.mGlow, { outline: false, castShadow: false });
-        orbitGroup.add(tal);
-        extras.push(tal);
-      }
-      bodyGroup.add(orbitGroup);
-
-      // Chibi head + miko head ribbon crown
-      buildChibiHead(0.92, 0.96);
-      // Long sleek hair strands
-      const strandGeo = geoPool.get('mikoHair', () => new THREE.CylinderGeometry(0.055, 0.035, 0.36, 8));
-      for (const sx of [-1, 1]) {
-        b.addPart(headGroup, strandGeo, b.mHair, { pos: [sx * 0.22, -0.12, 0.06], rot: [0, 0, sx * 0.1] });
-      }
-      // Tall shrine ribbon crest on top of head
-      const crestBow = new THREE.Group();
-      crestBow.position.set(0, 0.29, -0.02);
-      b.addPart(crestBow, bowLoopGeo, b.mSecondary, { pos: [-0.12, 0.02, 0], scale: [1.35, 0.9, 0.45], rot: [0, 0, 0.25] });
-      b.addPart(crestBow, bowLoopGeo, b.mSecondary, { pos: [0.12, 0.02, 0], scale: [1.35, 0.9, 0.45], rot: [0, 0, -0.25] });
-      b.addPart(
-        crestBow,
-        geoPool.get('bowKnot', () => new THREE.SphereGeometry(0.055, 10, 8)),
-        b.mMetal,
-        { pos: [0, 0.01, 0.02] },
-      );
-      headGroup.add(crestBow);
-    }
-
-    // ─────────────────── 4. ROOK — Mini-Mecha Fortress / Guardian Golem ───────────────────
-    else if (type === 'r') {
-      // Heavy mecha leg blocks
-      const legGeo = geoPool.get('mechLeg', () => new THREE.BoxGeometry(0.17, 0.24, 0.22));
-      for (const sx of [-1, 1]) {
-        b.addPart(bodyGroup, legGeo, b.mDark, { pos: [sx * 0.14, 0.2, 0.01] });
-      }
-      // Broad armored fortress torso
-      b.addPart(
-        bodyGroup,
-        geoPool.get('mechTorso', () => new THREE.CylinderGeometry(0.28, 0.24, 0.44, 8)),
-        b.mPrimary,
-        { pos: [0, 0.5, 0], rot: [0, Math.PI / 8, 0] },
-      );
-      // Glowing chest reactor core
-      b.addPart(
-        bodyGroup,
-        geoPool.get('mechCoreRing', () => new THREE.TorusGeometry(0.095, 0.022, 8, 16)),
-        b.mMetal,
-        { pos: [0, 0.52, 0.25] },
-      );
-      b.addPart(
-        bodyGroup,
-        geoPool.get('mechCore', () => new THREE.SphereGeometry(0.075, 12, 10)),
-        b.mGlow,
-        { pos: [0, 0.52, 0.24], outline: false },
-      );
-
-      // Massive fortress shoulder pauldrons with battlement crenellations
-      leftArm.position.set(-0.34, 0.62, 0);
-      rightArm.position.set(0.34, 0.62, 0);
-      bodyGroup.add(leftArm, rightArm);
-
-      const pauldronGeo = geoPool.get('pauldron', () => new THREE.BoxGeometry(0.22, 0.22, 0.26));
-      const gauntletGeo = geoPool.get('gauntlet', () => new THREE.BoxGeometry(0.16, 0.24, 0.18));
-      for (const [arm, sx] of [
-        [leftArm, -1],
-        [rightArm, 1],
-      ] as [THREE.Group, number][]) {
-        b.addPart(arm, pauldronGeo, b.mSecondary, { pos: [sx * 0.02, 0.02, 0] });
-        b.addPart(arm, gauntletGeo, b.mPrimary, { pos: [sx * 0.02, -0.2, 0.04] });
-        // Mini shoulder cannon / vent glowing strip
-        b.addPart(
-          arm,
-          geoPool.get('mechBar', () => new THREE.BoxGeometry(0.06, 0.06, 0.18)),
-          b.mGlow,
-          { pos: [sx * 0.02, 0.14, 0.04], outline: false },
-        );
-      }
-
-      // Twin back-mounted fortress cannons / thrusters (strong rear silhouette!)
-      const cannonGeo = geoPool.get('cannon', () => new THREE.CylinderGeometry(0.065, 0.08, 0.36, 10));
-      const nozzleGeo = geoPool.get('nozzle', () => new THREE.CylinderGeometry(0.055, 0.045, 0.08, 10));
-      for (const sx of [-1, 1]) {
-        const pod = new THREE.Group();
-        pod.position.set(sx * 0.16, 0.64, -0.24);
-        b.addPart(pod, cannonGeo, b.mDark, { rot: [-0.35, 0, 0] });
-        b.addPart(pod, nozzleGeo, b.mGlow, { pos: [0, -0.18, -0.08], rot: [-0.35, 0, 0], outline: false });
-        bodyGroup.add(pod);
-        extras.push(pod);
-      }
-
-      // Armored chibi mecha head with turret battlement crown + curved LED visor face
-      headGroup.position.set(0, 0.94, 0);
-      bodyGroup.add(headGroup);
-      b.addPart(
-        headGroup,
-        geoPool.get('mechHead', () => new THREE.CylinderGeometry(0.24, 0.26, 0.34, 8)),
-        b.mPrimary,
-        { rot: [0, Math.PI / 8, 0] },
-      );
-      // Curved anime LED visor screen on front
-      const visorGeo = geoPool.get(
-        'mechVisor',
-        () => new THREE.CylinderGeometry(0.258, 0.265, 0.21, 16, 1, true, -Math.PI * 0.36, Math.PI * 0.72),
-      );
-      const visorMesh = new THREE.Mesh(visorGeo, faceMat);
-      visorMesh.position.set(0, 0.01, 0.01);
-      visorMesh.castShadow = false;
-      headGroup.add(visorMesh);
-
-      // 4 classic Rook castle-turret merlons around the top crown!
-      const merlonGeo = geoPool.get('merlon', () => new THREE.BoxGeometry(0.11, 0.13, 0.11));
-      for (let i = 0; i < 4; i++) {
-        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-        b.addPart(headGroup, merlonGeo, b.mMetal, {
-          pos: [Math.cos(a) * 0.17, 0.22, Math.sin(a) * 0.17],
-          rot: [0, -a, 0],
-        });
-      }
-      // Small glowing antenna fin
-      b.addPart(
-        headGroup,
-        geoPool.get('mechFin', () => new THREE.ConeGeometry(0.035, 0.16, 6)),
-        b.mGlow,
-        { pos: [0, 0.24, 0], outline: false },
-      );
-    }
-
-    // ─────────────────── 5. QUEEN — Magical Girl ───────────────────
-    else if (type === 'q') {
-      addFeet(0.14, 0.09);
-      // Layered flared magical-girl dress
-      b.addPart(
-        bodyGroup,
-        geoPool.get('mgSkirtLow', () => new THREE.ConeGeometry(0.35, 0.38, 18)),
-        b.mSecondary,
-        { pos: [0, 0.31, 0] },
-      );
-      b.addPart(
-        bodyGroup,
-        geoPool.get('mgSkirtMid', () => new THREE.ConeGeometry(0.29, 0.28, 16)),
-        b.mPrimary,
-        { pos: [0, 0.42, 0] },
-      );
-      // Corset bodice + glowing brooch
-      b.addPart(
-        bodyGroup,
-        geoPool.get('mgBodice', () => new THREE.CylinderGeometry(0.14, 0.17, 0.28, 14)),
-        b.mPrimary,
-        { pos: [0, 0.62, 0] },
-      );
-      b.addPart(
-        bodyGroup,
-        geoPool.get('mgBrooch', () => new THREE.OctahedronGeometry(0.07, 0)),
-        b.mGlow,
-        { pos: [0, 0.64, 0.17], outline: false },
-      );
-
-      // Huge magical-girl back bow + long flowing ribbon streamers!
-      const backBow = new THREE.Group();
-      backBow.position.set(0, 0.52, -0.2);
-      const wingBowGeo = geoPool.get('mgBowWing', () => new THREE.SphereGeometry(0.13, 10, 8));
-      const streamerGeo = geoPool.get('mgStreamer', () => new THREE.BoxGeometry(0.08, 0.42, 0.022));
-      b.addPart(backBow, wingBowGeo, b.mSecondary, { pos: [-0.14, 0.04, 0], scale: [1.3, 0.9, 0.45], rot: [0, 0, 0.25] });
-      b.addPart(backBow, wingBowGeo, b.mSecondary, { pos: [0.14, 0.04, 0], scale: [1.3, 0.9, 0.45], rot: [0, 0, -0.25] });
-      for (const sx of [-1, 1]) {
-        const stream = new THREE.Group();
-        stream.position.set(sx * 0.08, -0.02, -0.03);
-        b.addPart(stream, streamerGeo, b.mSecondary, {
-          pos: [sx * 0.05, -0.18, -0.08],
-          rot: [0.35, 0, sx * 0.18],
-        });
-        backBow.add(stream);
-        extras.push(stream);
-      }
-      bodyGroup.add(backBow);
-
-      addArms(0.64, 0.2, b.mPrimary);
-
-      // Tall radiant Star Wand in right hand
-      const wand = new THREE.Group();
-      wand.position.set(0.08, -0.16, 0.12);
-      wand.rotation.set(0.18, 0, -0.12);
-      b.addPart(
-        wand,
-        geoPool.get('wandRod', () => new THREE.CylinderGeometry(0.022, 0.022, 0.96, 10)),
-        b.mMetal,
+        weaponGroup,
+        geoPool.get('yariShaft', () => new THREE.CylinderGeometry(0.02, 0.022, 1.04, 8)),
+        b.mWood,
         { pos: [0, 0.36, 0] },
       );
       b.addPart(
-        wand,
-        geoPool.get('wandStar', () => new THREE.OctahedronGeometry(0.13, 0)),
-        b.mGlow,
-        { pos: [0, 0.9, 0], scale: [1.15, 1.15, 0.55], outline: false },
-      );
-      // Mini wings on wand head
-      const miniWingGeo = geoPool.get('wandWing', () => new THREE.ConeGeometry(0.06, 0.18, 6));
-      for (const sx of [-1, 1]) {
-        b.addPart(wand, miniWingGeo, b.mPrimary, {
-          pos: [sx * 0.14, 0.84, 0],
-          rot: [0, 0, -sx * 1.15],
-        });
-      }
-      rightArm.add(wand);
-
-      // Orbiting magical star sparkles
-      orbitGroup = new THREE.Group();
-      orbitGroup.position.set(0, 0.85, 0);
-      const sparkGeo = geoPool.get('mgSpark', () => new THREE.OctahedronGeometry(0.055, 0));
-      for (let i = 0; i < 4; i++) {
-        const a = (i / 4) * Math.PI * 2;
-        const sp = b.addPart(orbitGroup, sparkGeo, i % 2 === 0 ? b.mGlow : b.mMetal, {
-          pos: [Math.cos(a) * 0.44, Math.sin(a * 2) * 0.12, Math.sin(a) * 0.44],
-          outline: false,
-          castShadow: false,
-        });
-        extras.push(sp);
-      }
-      bodyGroup.add(orbitGroup);
-
-      // Chibi head + anime twin-tails + floating radiant Queen Tiara Halo!
-      buildChibiHead(0.99, 0.98);
-      const twinTailGeo = geoPool.get('twinTail', () => new THREE.ConeGeometry(0.11, 0.48, 10));
-      for (const sx of [-1, 1]) {
-        const tt = new THREE.Group();
-        tt.position.set(sx * 0.26, 0.12, -0.06);
-        tt.rotation.set(0.2, 0, sx * 0.42);
-        b.addPart(tt, twinTailGeo, b.mHair, { pos: [0, -0.18, 0], rot: [Math.PI, 0, 0] });
-        b.addPart(
-          tt,
-          geoPool.get('ttTie', () => new THREE.SphereGeometry(0.065, 8, 8)),
-          b.mSecondary,
-          { pos: [0, 0.02, 0] },
-        );
-        headGroup.add(tt);
-        extras.push(tt);
-      }
-
-      // Floating glowing tiara / crown halo
-      const crown = new THREE.Group();
-      crown.position.set(0, 0.35, 0);
-      b.addPart(
-        crown,
-        geoPool.get('qCrownRing', () => new THREE.TorusGeometry(0.15, 0.024, 8, 20)),
+        weaponGroup,
+        geoPool.get('yariCross', () => new THREE.BoxGeometry(0.14, 0.03, 0.035)),
         b.mMetal,
-        { rot: [Math.PI / 2, 0, 0] },
+        { pos: [0, 0.87, 0] },
       );
-      const spikeGeo = geoPool.get('qSpike', () => new THREE.ConeGeometry(0.04, 0.14, 6));
-      for (let i = 0; i < 5; i++) {
-        const a = (i / 5) * Math.PI * 2;
-        b.addPart(crown, spikeGeo, i === 0 ? b.mGlow : b.mMetal, {
-          pos: [Math.cos(a) * 0.14, 0.07, Math.sin(a) * 0.14],
-          scale: [1, i === 0 ? 1.35 : 0.9, 1],
-        });
-      }
-      headGroup.add(crown);
-      extras.push(crown);
+      b.addPart(
+        weaponGroup,
+        geoPool.get('yariTip', () => new THREE.ConeGeometry(0.048, 0.26, 4)),
+        b.mSteel,
+        { pos: [0, 1.01, 0] },
+      );
+      weaponTip.position.set(0, 1.15, 0);
+      weaponGroup.add(weaponTip);
+      rightArm.add(weaponGroup);
+
+      // Chibi head + wide iconic conical Jingasa war hat!
+      buildChibiHead(bodyGroup, 0.78, 0, 0.92, true);
+      b.addPart(
+        headGroup,
+        geoPool.get('jingasa', () => new THREE.ConeGeometry(0.42, 0.2, 18)),
+        b.mPrimary,
+        { pos: [0, 0.24, 0] },
+      );
+      b.addPart(
+        headGroup,
+        geoPool.get('jingasaRim', () => new THREE.TorusGeometry(0.415, 0.022, 8, 22)),
+        b.mMetal,
+        { pos: [0, 0.145, 0], rot: [Math.PI / 2, 0, 0] },
+      );
+      // Front clan mon emblem medallion on the jingasa hat
+      b.addPart(
+        headGroup,
+        geoPool.get('jingasaMon', () => new THREE.CylinderGeometry(0.075, 0.075, 0.018, 14)),
+        b.mEmblem,
+        { pos: [0, 0.23, 0.22], rot: [1.1, 0, 0], outline: false },
+      );
     }
 
-    // ─────────────────── 6. KING — Samurai Lord ───────────────────
-    else if (type === 'k') {
-      addFeet(0.15, 0.12);
-      // Pleated samurai hakama lower robes
+    // ═══════════════════ 2. KNIGHT — Mounted Samurai on Chibi Warhorse ═══════════════════
+    else if (type === 'n') {
+      // Plump chibi warhorse torso (elongated along Z for unmistakable horse silhouette!)
       b.addPart(
         bodyGroup,
-        geoPool.get('kingHakama', () => new THREE.CylinderGeometry(0.2, 0.32, 0.42, 12)),
-        b.mDark,
-        { pos: [0, 0.32, 0] },
+        geoPool.get('horseBody', () => new THREE.CapsuleGeometry(0.19, 0.34, 8, 14)),
+        b.mHorse,
+        { pos: [0, 0.37, 0.02], rot: [Math.PI / 2, 0, 0] },
       );
-      // Armored samurai cuirass (dō) + gold sash
+      // Clan-colored horse barding / caparison saddlecloth with gold/silver trim
       b.addPart(
         bodyGroup,
-        geoPool.get('kingArmor', () => new THREE.CylinderGeometry(0.21, 0.23, 0.36, 12)),
+        geoPool.get('horseBarding', () => new THREE.BoxGeometry(0.41, 0.2, 0.38)),
+        b.mPrimary,
+        { pos: [0, 0.37, -0.02] },
+      );
+      b.addPart(
+        bodyGroup,
+        geoPool.get('horseTrim', () => new THREE.BoxGeometry(0.425, 0.04, 0.4)),
+        b.mMetal,
+        { pos: [0, 0.275, -0.02], outline: false },
+      );
+      // Saddle pommel
+      b.addPart(
+        bodyGroup,
+        geoPool.get('saddle', () => new THREE.BoxGeometry(0.24, 0.07, 0.22)),
+        b.mDark,
+        { pos: [0, 0.54, -0.04] },
+      );
+
+      // 4 articulated chibi warhorse legs
+      horseLegs = [];
+      const hLegGeo = geoPool.get('horseLeg', () => new THREE.CylinderGeometry(0.052, 0.044, 0.24, 8));
+      const hoofGeo = geoPool.get('horseHoof', () => new THREE.CylinderGeometry(0.046, 0.052, 0.06, 8));
+      for (const [lx, lz] of [
+        [-0.12, 0.18],
+        [0.12, 0.18],
+        [-0.12, -0.17],
+        [0.12, -0.17],
+      ] as [number, number][]) {
+        const leg = new THREE.Group();
+        leg.position.set(lx, 0.3, lz);
+        b.addPart(leg, hLegGeo, b.mHorse, { pos: [0, -0.1, 0] });
+        b.addPart(leg, hoofGeo, b.mDark, { pos: [0, -0.22, 0] });
+        bodyGroup.add(leg);
+        horseLegs.push(leg);
+      }
+
+      // Chibi warhorse neck, armored head, mane & pricked ears
+      const hHead = new THREE.Group();
+      hHead.position.set(0, 0.48, 0.25);
+      // Muscular arched neck
+      b.addPart(
+        hHead,
+        geoPool.get('horseNeck', () => new THREE.CylinderGeometry(0.11, 0.15, 0.26, 10)),
+        b.mHorse,
+        { pos: [0, 0.08, 0.04], rot: [0.45, 0, 0] },
+      );
+      // Armored neck breastplate (bamen)
+      b.addPart(
+        hHead,
+        geoPool.get('horseChestArmor', () => new THREE.SphereGeometry(0.16, 10, 8)),
+        b.mPrimary,
+        { pos: [0, -0.04, 0.08], scale: [1.1, 0.9, 0.85] },
+      );
+      // Horse muzzle / head
+      b.addPart(
+        hHead,
+        geoPool.get('horseSnout', () => new THREE.BoxGeometry(0.16, 0.16, 0.28)),
+        b.mHorse,
+        { pos: [0, 0.2, 0.16], rot: [0.32, 0, 0] },
+      );
+      // Armored chamfron brow plate in gold/silver
+      b.addPart(
+        hHead,
+        geoPool.get('horseChamfron', () => new THREE.BoxGeometry(0.12, 0.05, 0.22)),
+        b.mMetal,
+        { pos: [0, 0.27, 0.16], rot: [0.32, 0, 0] },
+      );
+      // Pricked horse ears
+      const hEarGeo = geoPool.get('horseEar', () => new THREE.ConeGeometry(0.036, 0.13, 6));
+      for (const sx of [-1, 1]) {
+        b.addPart(hHead, hEarGeo, b.mHorse, {
+          pos: [sx * 0.065, 0.34, 0.06],
+          rot: [-0.15, 0, -sx * 0.2],
+        });
+      }
+      // Flowing spiky mane
+      b.addPart(
+        hHead,
+        geoPool.get('horseMane', () => new THREE.BoxGeometry(0.06, 0.24, 0.1)),
+        b.mDark,
+        { pos: [0, 0.16, -0.04], rot: [0.42, 0, 0] },
+      );
+      bodyGroup.add(hHead);
+      horseHead = hHead;
+
+      // Flowing warhorse tail
+      const tailPivot = new THREE.Group();
+      tailPivot.position.set(0, 0.43, -0.32);
+      b.addPart(
+        tailPivot,
+        geoPool.get('horseTail', () => new THREE.ConeGeometry(0.075, 0.32, 8)),
+        b.mDark,
+        { pos: [0, -0.1, -0.08], rot: [-0.55, 0, 0] },
+      );
+      bodyGroup.add(tailPivot);
+      horseTail = tailPivot;
+
+      // Mounted Chibi Samurai Rider perched in the saddle!
+      const riderY = 0.56;
+      b.addPart(
+        bodyGroup,
+        geoPool.get('riderTorso', () => new THREE.CylinderGeometry(0.14, 0.17, 0.26, 12)),
+        b.mPrimary,
+        { pos: [0, riderY + 0.12, -0.04] },
+      );
+      b.addPart(
+        bodyGroup,
+        geoPool.get('riderBelt', () => new THREE.CylinderGeometry(0.175, 0.18, 0.055, 12)),
+        b.mMetal,
+        { pos: [0, riderY + 0.04, -0.04] },
+      );
+
+      // Small sashimono back-flag with clan mon behind the mounted samurai!
+      addSashimono(bodyGroup, -0.09, riderY + 0.14, -0.22, 0.96);
+
+      addArms(bodyGroup, riderY + 0.21, 0.19, b.mDark, -0.04, true, b.mPrimary);
+
+      // Katana held aloft in rider's right hand!
+      weaponGroup.position.set(0.06, -0.16, 0.1);
+      weaponGroup.rotation.set(0.32, 0.12, -0.22);
+      buildKatanaWeapon(0.68);
+      rightArm.add(weaponGroup);
+
+      // Rider chibi head + compact cavalry kabuto helmet with winged crest
+      buildChibiHead(bodyGroup, riderY + 0.44, -0.03, 0.86, true);
+      b.addPart(
+        headGroup,
+        geoPool.get('knightKabuto', () => new THREE.SphereGeometry(0.285, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.54)),
+        b.mDark,
+        { pos: [0, 0.04, 0] },
+      );
+      b.addPart(
+        headGroup,
+        geoPool.get('knightShikoro', () => new THREE.CylinderGeometry(0.26, 0.35, 0.14, 14, 1, false, Math.PI * 0.36, Math.PI * 1.28)),
+        b.mPrimary,
+        { pos: [0, -0.02, -0.02] },
+      );
+      // Forward V-shaped cavalry maedate crest
+      const kCrestGeo = geoPool.get('knightCrest', () => new THREE.ConeGeometry(0.036, 0.26, 6));
+      b.addPart(headGroup, kCrestGeo, b.mMetal, { pos: [-0.09, 0.27, 0.2], rot: [0.18, 0, 0.46] });
+      b.addPart(headGroup, kCrestGeo, b.mMetal, { pos: [0.09, 0.27, 0.2], rot: [0.18, 0, -0.46] });
+    }
+
+    // ═══════════════════ 3. BISHOP — Sohei Warrior-Monk ═══════════════════
+    else if (type === 'b') {
+      addLegs(0.24, 0.1, b.mSecondary);
+
+      // Flowing warrior-monk hakama robes
+      b.addPart(
+        bodyGroup,
+        geoPool.get('soheiRobe', () => new THREE.ConeGeometry(0.3, 0.44, 14)),
+        b.mSecondary,
+        { pos: [0, 0.31, 0] },
+      );
+      // Armored chestplate over robes + diagonal kesa monk sash
+      b.addPart(
+        bodyGroup,
+        geoPool.get('soheiArmor', () => new THREE.CylinderGeometry(0.16, 0.2, 0.3, 12)),
+        b.mPrimary,
+        { pos: [0, 0.56, 0] },
+      );
+      b.addPart(
+        bodyGroup,
+        geoPool.get('soheiSash', () => new THREE.TorusGeometry(0.19, 0.038, 8, 16)),
+        b.mMetal,
+        { pos: [0, 0.56, 0.01], rot: [0.68, 0.25, 0.55] },
+      );
+      // Prayer beads (juzu) necklace around shoulders
+      const beadGeo = geoPool.get('juzuBead', () => new THREE.SphereGeometry(0.034, 8, 6));
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2;
+        b.addPart(bodyGroup, beadGeo, i % 2 === 0 ? b.mWood : b.mMetal, {
+          pos: [Math.sin(a) * 0.175, 0.69 - Math.cos(a) * 0.04, Math.cos(a) * 0.175],
+          outline: false,
+        });
+      }
+
+      // Wide draped monk sleeves on articulated arms
+      leftArm.position.set(-0.22, 0.63, 0);
+      rightArm.position.set(0.22, 0.63, 0);
+      bodyGroup.add(leftArm, rightArm);
+      const sleeveGeo = geoPool.get('soheiSleeve', () => new THREE.ConeGeometry(0.105, 0.26, 10));
+      b.addPart(leftArm, sleeveGeo, b.mSecondary, { pos: [-0.02, -0.11, 0.02], rot: [0.22, 0, 0.26] });
+      b.addPart(leftArm, gHand(), b.mSkin, { pos: [-0.04, -0.22, 0.06] });
+      b.addPart(rightArm, sleeveGeo, b.mSecondary, { pos: [0.02, -0.11, 0.02], rot: [0.22, 0, -0.26] });
+      b.addPart(rightArm, gHand(), b.mSkin, { pos: [0.04, -0.22, 0.06] });
+
+      // Sohei Naginata polearm in right hand
+      weaponGroup.position.set(0.08, -0.18, 0.11);
+      weaponGroup.rotation.set(0.16, 0, -0.1);
+      buildNaginataWeapon(0.92, 0.36, false);
+      rightArm.add(weaponGroup);
+
+      // Chibi head + iconic draped Sohei warrior-monk head cowl / hood (zukin)!
+      buildChibiHead(bodyGroup, 0.94, 0, 0.95, false);
+      const hoodMat = color === 'w' ? b.mSecondary : b.toon(0xdbe3f4);
+      // Cowl wrap dome over top & sides
+      b.addPart(
+        headGroup,
+        geoPool.get('soheiHoodTop', () => new THREE.SphereGeometry(0.305, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62)),
+        hoodMat,
+        { pos: [0, 0.04, -0.02], rot: [-0.15, 0, 0] },
+      );
+      // Pointed monk cowl peak at back-top (strong Bishop silhouette!)
+      b.addPart(
+        headGroup,
+        geoPool.get('soheiPeak', () => new THREE.ConeGeometry(0.22, 0.3, 10)),
+        hoodMat,
+        { pos: [0, 0.28, -0.08], rot: [-0.42, 0, 0] },
+      );
+      // Draped hood cheek-sides & neck scarf framing the chibi anime face
+      const drapeGeo = geoPool.get('soheiDrape', () => new THREE.BoxGeometry(0.1, 0.34, 0.24));
+      for (const sx of [-1, 1]) {
+        b.addPart(headGroup, drapeGeo, hoodMat, {
+          pos: [sx * 0.24, -0.08, -0.02],
+          rot: [0, 0, sx * 0.12],
+        });
+      }
+      // Clan forehead tie band over the hood
+      b.addPart(
+        headGroup,
+        geoPool.get('soheiBand', () => new THREE.TorusGeometry(0.295, 0.03, 8, 20)),
+        b.mPrimary,
+        { pos: [0, 0.11, -0.01], rot: [Math.PI / 2 - 0.12, 0, 0] },
+      );
+    }
+
+    // ═══════════════════ 4. ROOK — Armoured Yagura Siege Tower + Archer ═══════════════════
+    else if (type === 'r') {
+      const stoneMat = b.toon(color === 'w' ? 0x5c5350 : 0x323442);
+
+      // Battered stone ishigaki foundation plinth
+      b.addPart(
+        bodyGroup,
+        geoPool.get('yagStone', () => new THREE.CylinderGeometry(0.33, 0.4, 0.22, 4)),
+        stoneMat,
+        { pos: [0, 0.19, 0], rot: [0, Math.PI / 4, 0] },
+      );
+      // Armoured wooden yagura tower body
+      b.addPart(
+        bodyGroup,
+        geoPool.get('yagWall', () => new THREE.BoxGeometry(0.56, 0.56, 0.56)),
+        b.mWood,
+        { pos: [0, 0.56, 0] },
+      );
+      // Clan-lacquer armoured horizontal bands + iron corner timbers
+      b.addPart(
+        bodyGroup,
+        geoPool.get('yagBand', () => new THREE.BoxGeometry(0.6, 0.14, 0.6)),
+        b.mPrimary,
+        { pos: [0, 0.46, 0] },
+      );
+      b.addPart(
+        bodyGroup,
+        geoPool.get('yagTrim', () => new THREE.BoxGeometry(0.61, 0.045, 0.61)),
+        b.mMetal,
+        { pos: [0, 0.54, 0], outline: false },
+      );
+      // Corner reinforcement posts
+      const postGeo = geoPool.get('yagPost', () => new THREE.BoxGeometry(0.08, 0.64, 0.08));
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          b.addPart(bodyGroup, postGeo, b.mDark, { pos: [sx * 0.27, 0.58, sz * 0.27] });
+        }
+      }
+      // Front clan mon shield plaque on the tower wall
+      b.addPart(
+        bodyGroup,
+        geoPool.get('yagPlaque', () => new THREE.BoxGeometry(0.24, 0.24, 0.03)),
+        b.mEmblem,
+        { pos: [0, 0.64, 0.295], outline: false },
+      );
+      // Overhanging curved castle eaves / battlement parapet deck (classic Rook silhouette!)
+      b.addPart(
+        bodyGroup,
+        geoPool.get('yagEave', () => new THREE.CylinderGeometry(0.45, 0.52, 0.1, 4)),
+        b.mDark,
+        { pos: [0, 0.86, 0], rot: [0, Math.PI / 4, 0] },
+      );
+      // 4 crenellated battlement corner merlons around the top archer deck
+      const merlonGeo = geoPool.get('yagMerlon', () => new THREE.BoxGeometry(0.18, 0.16, 0.12));
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        b.addPart(bodyGroup, merlonGeo, b.mPrimary, {
+          pos: [Math.cos(a) * 0.34, 0.96, Math.sin(a) * 0.34],
+          rot: [0, -a + Math.PI / 4, 0],
+        });
+      }
+
+      // Chibi Samurai Archer perched proudly on top of the Yagura tower!
+      archerGroup = new THREE.Group();
+      archerGroup.position.set(0, 0.88, 0);
+      bodyGroup.add(archerGroup);
+
+      // Archer upper torso
+      b.addPart(
+        archerGroup,
+        geoPool.get('archerTorso', () => new THREE.CylinderGeometry(0.13, 0.16, 0.22, 10)),
+        b.mPrimary,
+        { pos: [0, 0.11, 0] },
+      );
+      // Quiver of arrows on archer's back
+      const quiver = new THREE.Group();
+      quiver.position.set(0.08, 0.14, -0.15);
+      quiver.rotation.set(-0.2, 0, -0.25);
+      b.addPart(
+        quiver,
+        geoPool.get('quiverBox', () => new THREE.CylinderGeometry(0.05, 0.04, 0.24, 8)),
+        b.mDark,
+      );
+      const fletchGeo = geoPool.get('quiverFletch', () => new THREE.ConeGeometry(0.024, 0.08, 5));
+      for (const ox of [-0.025, 0, 0.025]) {
+        b.addPart(quiver, fletchGeo, b.mSecondary, { pos: [ox, 0.15, 0], outline: false });
+      }
+      archerGroup.add(quiver);
+
+      // Archer arms (left arm holds the yumi bow forward, right arm draws the string)
+      addArms(archerGroup, 0.18, 0.18, b.mDark, 0.02, false);
+
+      // Asymmetric Japanese Yumi longbow + nocked arrow inside weaponGroup (attached to leftArm!)
+      weaponGroup.position.set(-0.02, -0.12, 0.17);
+      weaponGroup.rotation.set(0, 0, 0);
+      // Curved yumi bow stave (torus arc curving forward toward +Z)
+      b.addPart(
+        weaponGroup,
+        geoPool.get('yumiArc', () => new THREE.TorusGeometry(0.28, 0.02, 7, 18, Math.PI * 1.05)),
+        b.mWood,
+        { pos: [0, 0.06, -0.16], rot: [0, -Math.PI / 2, -Math.PI * 0.52] },
+      );
+      // Gold/silver bow grip wrap
+      b.addPart(
+        weaponGroup,
+        geoPool.get('yumiGrip', () => new THREE.CylinderGeometry(0.026, 0.026, 0.08, 8)),
+        b.mMetal,
+        { pos: [0, -0.02, 0.11], outline: false },
+      );
+      // Bowstring
+      b.addPart(
+        weaponGroup,
+        geoPool.get('yumiString', () => new THREE.CylinderGeometry(0.006, 0.006, 0.54, 5)),
+        b.mSecondary,
+        { pos: [0, 0.06, -0.14], outline: false },
+      );
+      // Nocked arrow resting across the yumi bow
+      const arrow = new THREE.Group();
+      arrow.position.set(0.02, 0.04, 0.04);
+      b.addPart(
+        arrow,
+        geoPool.get('arrowShaft', () => new THREE.CylinderGeometry(0.011, 0.011, 0.48, 6)),
+        b.mWood,
+        { rot: [Math.PI / 2, 0, 0], outline: false },
+      );
+      b.addPart(
+        arrow,
+        geoPool.get('arrowHead', () => new THREE.ConeGeometry(0.028, 0.09, 4)),
+        b.mSteel,
+        { pos: [0, 0, 0.27], rot: [Math.PI / 2, 0, 0] },
+      );
+      b.addPart(
+        arrow,
+        geoPool.get('arrowFletch', () => new THREE.BoxGeometry(0.055, 0.02, 0.09)),
+        b.mSecondary,
+        { pos: [0, 0, -0.2], outline: false },
+      );
+      // Expose weaponTip right at the arrow tip on the archer's bow!
+      weaponTip.position.set(0, 0, 0.32);
+      arrow.add(weaponTip);
+      weaponGroup.add(arrow);
+      archerArrow = arrow;
+      leftArm.add(weaponGroup);
+
+      // Archer chibi head + lightweight scout kabuto / headband
+      buildChibiHead(archerGroup, 0.39, 0, 0.82, true);
+      b.addPart(
+        headGroup,
+        geoPool.get('archerBand', () => new THREE.TorusGeometry(0.265, 0.032, 8, 20)),
+        b.mSecondary,
+        { pos: [0, 0.09, 0], rot: [Math.PI / 2 - 0.1, 0, 0] },
+      );
+      b.addPart(
+        headGroup,
+        geoPool.get('archerCrest', () => new THREE.BoxGeometry(0.14, 0.07, 0.04)),
+        b.mMetal,
+        { pos: [0, 0.1, 0.25] },
+      );
+    }
+
+    // ═══════════════════ 5. QUEEN — Onna-Musha (Female Samurai Warrior) ═══════════════════
+    else if (type === 'q') {
+      addLegs(0.25, 0.095, b.mDark);
+
+      // Flared pleated battle hakama skirt + layered armored kusazuri tassets
+      b.addPart(
+        bodyGroup,
+        geoPool.get('qmHakama', () => new THREE.ConeGeometry(0.33, 0.42, 16)),
+        b.mDark,
+        { pos: [0, 0.31, 0] },
+      );
+      b.addPart(
+        bodyGroup,
+        geoPool.get('qmTassets', () => new THREE.ConeGeometry(0.28, 0.24, 8)),
+        b.mPrimary,
+        { pos: [0, 0.43, 0], rot: [0, Math.PI / 8, 0] },
+      );
+      // Sculpted lacquer samurai breastplate (do) + gold/silver obi sash
+      b.addPart(
+        bodyGroup,
+        geoPool.get('qmDo', () => new THREE.CylinderGeometry(0.145, 0.18, 0.3, 14)),
         b.mPrimary,
         { pos: [0, 0.62, 0] },
       );
       b.addPart(
         bodyGroup,
-        geoPool.get('kingObi', () => new THREE.CylinderGeometry(0.235, 0.24, 0.09, 12)),
+        geoPool.get('qmObi', () => new THREE.CylinderGeometry(0.19, 0.195, 0.08, 14)),
+        b.mMetal,
+        { pos: [0, 0.5, 0] },
+      );
+      // Chest clan mon medallion
+      b.addPart(
+        bodyGroup,
+        geoPool.get('qmCrest', () => new THREE.CylinderGeometry(0.062, 0.062, 0.02, 14)),
+        b.mEmblem,
+        { pos: [0, 0.65, 0.165], rot: [Math.PI / 2, 0, 0], outline: false },
+      );
+
+      // Flowing samurai waist sash ribbons at back
+      const obiKnot = new THREE.Group();
+      obiKnot.position.set(0, 0.5, -0.19);
+      const ribGeo = geoPool.get('qmRibbon', () => new THREE.BoxGeometry(0.085, 0.38, 0.022));
+      for (const sx of [-1, 1]) {
+        const stream = new THREE.Group();
+        stream.position.set(sx * 0.07, 0, -0.02);
+        b.addPart(stream, ribGeo, b.mSecondary, {
+          pos: [sx * 0.04, -0.17, -0.07],
+          rot: [0.32, 0, sx * 0.16],
+        });
+        obiKnot.add(stream);
+        extras.push(stream);
+      }
+      bodyGroup.add(obiKnot);
+
+      addArms(bodyGroup, 0.68, 0.21, b.mDark, 0, true, b.mMetal);
+
+      // Ornate Onna-Musha Naginata in right hand!
+      weaponGroup.position.set(0.08, -0.17, 0.11);
+      weaponGroup.rotation.set(0.18, 0, -0.12);
+      buildNaginataWeapon(0.98, 0.42, true);
+      rightArm.add(weaponGroup);
+
+      // Chibi head + iconic Hachimaki headband with twin flowing tails + dramatic high ponytail!
+      buildChibiHead(bodyGroup, 1.0, 0, 0.96, true);
+      // Crisp tied hachimaki headband across forehead
+      b.addPart(
+        headGroup,
+        geoPool.get('hachimaki', () => new THREE.TorusGeometry(0.268, 0.036, 8, 22)),
+        b.mSecondary,
+        { pos: [0, 0.1, 0], rot: [Math.PI / 2 - 0.12, 0, 0] },
+      );
+      // Gold/silver clan brow pin on hachimaki
+      b.addPart(
+        headGroup,
+        geoPool.get('hachiPin', () => new THREE.OctahedronGeometry(0.055, 0)),
+        b.mMetal,
+        { pos: [0, 0.11, 0.275], scale: [1.3, 0.85, 0.5] },
+      );
+      // Twin streaming hachimaki headband tails at the back
+      const hTailGeo = geoPool.get('hachiTail', () => new THREE.BoxGeometry(0.07, 0.02, 0.36));
+      for (const sx of [-1, 1]) {
+        const tail = new THREE.Group();
+        tail.position.set(sx * 0.06, 0.1, -0.26);
+        tail.rotation.y = sx * 0.32;
+        b.addPart(tail, hTailGeo, b.mSecondary, {
+          pos: [0, -0.04, -0.16],
+          rot: [-0.26, 0, sx * 0.14],
+        });
+        headGroup.add(tail);
+        extras.push(tail);
+      }
+      // Lush warrior high ponytail (tall regal Queen silhouette!)
+      const pony = new THREE.Group();
+      pony.position.set(0, 0.26, -0.14);
+      b.addPart(
+        pony,
+        geoPool.get('qmPonyTie', () => new THREE.TorusGeometry(0.075, 0.025, 8, 14)),
+        b.mMetal,
+        { pos: [0, 0.02, 0], rot: [Math.PI / 2 + 0.4, 0, 0] },
+      );
+      b.addPart(
+        pony,
+        geoPool.get('qmPonyHair', () => new THREE.ConeGeometry(0.13, 0.52, 10)),
+        b.mHair,
+        { pos: [0, -0.12, -0.18], rot: [Math.PI - 0.65, 0, 0] },
+      );
+      // Ornate kanzashi hairpin bar
+      b.addPart(
+        pony,
+        geoPool.get('kanzashi', () => new THREE.CylinderGeometry(0.014, 0.014, 0.38, 6)),
+        b.mMetal,
+        { pos: [0, 0.04, -0.02], rot: [0, 0, Math.PI / 2 - 0.25] },
+      );
+      headGroup.add(pony);
+      extras.push(pony);
+    }
+
+    // ═══════════════════ 6. KING — Daimyo Warlord ═══════════════════
+    else if (type === 'k') {
+      addLegs(0.26, 0.12, b.mDark);
+
+      // Broad pleated warlord hakama + layered O-yoroi kusazuri armour plates
+      b.addPart(
+        bodyGroup,
+        geoPool.get('kingHakama', () => new THREE.CylinderGeometry(0.22, 0.34, 0.42, 12)),
+        b.mDark,
+        { pos: [0, 0.31, 0] },
+      );
+      // Heavy lacquered O-yoroi cuirass (do)
+      b.addPart(
+        bodyGroup,
+        geoPool.get('kingDo', () => new THREE.CylinderGeometry(0.215, 0.24, 0.36, 12)),
+        b.mPrimary,
+        { pos: [0, 0.63, 0] },
+      );
+      // Gold/silver laced chest trim & waist sash
+      b.addPart(
+        bodyGroup,
+        geoPool.get('kingObi', () => new THREE.CylinderGeometry(0.245, 0.25, 0.09, 12)),
         b.mMetal,
         { pos: [0, 0.49, 0] },
       );
-      // Chest crest medallion
       b.addPart(
         bodyGroup,
-        geoPool.get('kingCrest', () => new THREE.OctahedronGeometry(0.068, 0)),
-        b.mGlow,
-        { pos: [0, 0.68, 0.22], outline: false },
+        geoPool.get('kingChestBand', () => new THREE.CylinderGeometry(0.224, 0.224, 0.045, 12)),
+        b.mMetal,
+        { pos: [0, 0.72, 0], outline: false },
+      );
+      // Clan mon medallion on cuirass
+      b.addPart(
+        bodyGroup,
+        geoPool.get('kingMon', () => new THREE.CylinderGeometry(0.07, 0.07, 0.022, 14)),
+        b.mEmblem,
+        { pos: [0, 0.65, 0.225], rot: [Math.PI / 2, 0, 0], outline: false },
       );
 
-      // Regal billowing samurai cape behind shoulders (iconic silhouette!)
+      // Lacquered Katana Scabbard (saya) strapped diagonally at the left hip!
+      const saya = new THREE.Group();
+      saya.position.set(-0.24, 0.44, -0.02);
+      saya.rotation.set(-0.62, 0.18, 0.25);
+      b.addPart(
+        saya,
+        geoPool.get('kingSaya', () => new THREE.CylinderGeometry(0.026, 0.022, 0.64, 8)),
+        b.mDark,
+      );
+      b.addPart(
+        saya,
+        geoPool.get('kingSayaCap', () => new THREE.CylinderGeometry(0.03, 0.03, 0.07, 8)),
+        b.mMetal,
+        { pos: [0, 0.28, 0], outline: false },
+      );
+      bodyGroup.add(saya);
+
+      // Regal billowing jinbaori warlord mantle / cape behind shoulders
       const capePivot = new THREE.Group();
-      capePivot.position.set(0, 0.77, -0.17);
+      capePivot.position.set(0, 0.79, -0.18);
       b.addPart(
         capePivot,
-        geoPool.get('kingCape', () => new THREE.CylinderGeometry(0.2, 0.42, 0.68, 12, 1, false, Math.PI * 0.68, Math.PI * 0.64)),
-        b.mSecondary,
+        geoPool.get(
+          'kingCape',
+          () =>
+            new THREE.CylinderGeometry(
+              0.21,
+              0.44,
+              0.68,
+              12,
+              1,
+              false,
+              Math.PI * 0.68,
+              Math.PI * 0.64,
+            ),
+        ),
+        b.mPrimary,
         { pos: [0, -0.32, -0.05], rot: [0.22, 0, 0] },
       );
       bodyGroup.add(capePivot);
       capeMesh = capePivot;
 
-      // Armored arms with layered sode shoulder plates
-      leftArm.position.set(-0.27, 0.72, 0);
-      rightArm.position.set(0.27, 0.72, 0);
+      // Armored arms with broad layered O-yoroi sode shoulder plates
+      leftArm.position.set(-0.28, 0.73, 0);
+      rightArm.position.set(0.28, 0.73, 0);
       bodyGroup.add(leftArm, rightArm);
 
-      const sodeGeo = geoPool.get('sode', () => new THREE.BoxGeometry(0.14, 0.22, 0.2));
-      b.addPart(leftArm, sodeGeo, b.mSecondary, { pos: [-0.04, 0.0, 0], rot: [0, 0, 0.25] });
-      b.addPart(leftArm, gArm(), b.mDark, { pos: [0, -0.12, 0.02], rot: [0.2, 0, 0.2] });
-      b.addPart(leftArm, gHand(), b.mSkin, { pos: [-0.03, -0.23, 0.06] });
+      const bigSodeGeo = geoPool.get('kingSode', () => new THREE.BoxGeometry(0.15, 0.23, 0.21));
+      const bigSodeTrim = geoPool.get('kingSodeTrim', () => new THREE.BoxGeometry(0.16, 0.035, 0.22));
+      for (const [arm, sx] of [
+        [leftArm, -1],
+        [rightArm, 1],
+      ] as [THREE.Group, number][]) {
+        b.addPart(arm, bigSodeGeo, b.mPrimary, { pos: [sx * 0.04, 0.0, 0], rot: [0, 0, -sx * 0.26] });
+        b.addPart(arm, bigSodeTrim, b.mMetal, { pos: [sx * 0.04, -0.08, 0], rot: [0, 0, -sx * 0.26], outline: false });
+        b.addPart(arm, gArm(), b.mDark, { pos: [0, -0.12, 0.02], rot: [0.2, 0, -sx * 0.18] });
+        b.addPart(arm, gHand(), b.mSkin, { pos: [sx * 0.03, -0.23, 0.06] });
+      }
 
-      b.addPart(rightArm, sodeGeo, b.mSecondary, { pos: [0.04, 0.0, 0], rot: [0, 0, -0.25] });
-      b.addPart(rightArm, gArm(), b.mDark, { pos: [0, -0.12, 0.02], rot: [0.2, 0, -0.2] });
-      b.addPart(rightArm, gHand(), b.mSkin, { pos: [0.03, -0.23, 0.06] });
-
-      // Gleaming Katana held upright at ready stance
-      const katana = new THREE.Group();
-      katana.position.set(0.08, -0.2, 0.14);
-      katana.rotation.set(0.24, 0, -0.12);
+      // Gunbai War Fan held in the Daimyo's left hand!
+      offhandGroup = new THREE.Group();
+      offhandGroup.position.set(-0.06, -0.21, 0.14);
+      offhandGroup.rotation.set(0.35, 0.25, 0.15);
       b.addPart(
-        katana,
-        geoPool.get('katBlade', () => new THREE.BoxGeometry(0.036, 0.76, 0.018)),
-        b.mPrimary,
-        { pos: [0, 0.44, 0] },
+        offhandGroup,
+        geoPool.get('gunbaiHandle', () => new THREE.CylinderGeometry(0.018, 0.018, 0.26, 8)),
+        b.mWood,
+        { pos: [0, 0.04, 0] },
+      );
+      // Gourd-shaped war fan paddle with clan mon emblem
+      b.addPart(
+        offhandGroup,
+        geoPool.get('gunbaiFan', () => new THREE.CylinderGeometry(0.15, 0.15, 0.024, 16)),
+        b.mEmblem,
+        { pos: [0, 0.22, 0], rot: [Math.PI / 2, 0, 0], scale: [0.95, 1.0, 1.18] },
       );
       b.addPart(
-        katana,
-        geoPool.get('katEdge', () => new THREE.BoxGeometry(0.015, 0.74, 0.022)),
-        b.mGlow,
-        { pos: [0.012, 0.44, 0], outline: false },
-      );
-      b.addPart(
-        katana,
-        geoPool.get('katTsuba', () => new THREE.CylinderGeometry(0.072, 0.072, 0.024, 12)),
+        offhandGroup,
+        geoPool.get('gunbaiRim', () => new THREE.TorusGeometry(0.152, 0.018, 8, 20)),
         b.mMetal,
-        { pos: [0, 0.06, 0] },
+        { pos: [0, 0.22, 0], scale: [0.95, 1.18, 1], outline: false },
       );
-      b.addPart(
-        katana,
-        geoPool.get('katHilt', () => new THREE.CylinderGeometry(0.026, 0.026, 0.18, 8)),
-        b.mDark,
-        { pos: [0, -0.05, 0] },
-      );
-      rightArm.add(katana);
+      leftArm.add(offhandGroup);
 
-      // Chibi head + iconic Kabuto Samurai Helmet with sweeping Crescent Crest (Maedate)!
-      buildChibiHead(1.06, 1.0);
-      // Kabuto dome
+      // Daimyo Katana in right hand (held at ready hip/iaido angle, flashes forward on strike!)
+      weaponGroup.position.set(0.08, -0.2, 0.14);
+      weaponGroup.rotation.set(0.28, 0, -0.14);
+      buildKatanaWeapon(0.78);
+      rightArm.add(weaponGroup);
+
+      // Chibi head + Menpo armored chin/jaw mask + Ornate Kabuto with sweeping Crescent Maedate!
+      buildChibiHead(bodyGroup, 1.07, 0, 1.0, true);
+
+      // Menpo lower-face samurai mask (frames the lower jaw below the anime eyes so expressions stay legible!)
       b.addPart(
         headGroup,
-        geoPool.get('kabutoDome', () => new THREE.SphereGeometry(0.315, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.54)),
+        geoPool.get(
+          'menpoMask',
+          () =>
+            new THREE.SphereGeometry(
+              0.272,
+              16,
+              10,
+              Math.PI * 0.22,
+              Math.PI * 0.56,
+              Math.PI * 0.62,
+              Math.PI * 0.28,
+            ),
+        ),
+        b.mDark,
+        { pos: [0, -0.01, 0.01] },
+      );
+      // Gold/silver lacquer lip-guard trim on the menpo
+      b.addPart(
+        headGroup,
+        geoPool.get('menpoTrim', () => new THREE.TorusGeometry(0.19, 0.016, 6, 14, Math.PI * 0.65)),
+        b.mMetal,
+        { pos: [0, -0.1, 0.16], rot: [Math.PI * 0.52, 0, Math.PI * 0.18], outline: false },
+      );
+
+      // Ornate Kabuto dome with gilded ridges
+      b.addPart(
+        headGroup,
+        geoPool.get('kabutoDome', () => new THREE.SphereGeometry(0.315, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55)),
         b.mDark,
         { pos: [0, 0.04, 0] },
       );
-      // Flared shikoro neck guard brim
+      // Layered flared shikoro neck-guard skirt (wraps back & sides, open across front face)
       b.addPart(
         headGroup,
-        geoPool.get('kabutoBrim', () => new THREE.CylinderGeometry(0.29, 0.39, 0.16, 16, 1, false, Math.PI * 0.55, Math.PI * 1.9)),
-        b.mSecondary,
-        { pos: [0, -0.02, -0.03] },
+        geoPool.get(
+          'kabutoBrim',
+          () => new THREE.CylinderGeometry(0.29, 0.41, 0.18, 16, 1, false, Math.PI * 0.36, Math.PI * 1.28),
+        ),
+        b.mPrimary,
+        { pos: [0, -0.03, -0.03] },
       );
-      // Sweeping golden/cyan Kabuto Crescent Horns (Maedate) — tallest crown on the board!
+      b.addPart(
+        headGroup,
+        geoPool.get(
+          'kabutoBrimTrim',
+          () => new THREE.TorusGeometry(0.39, 0.018, 6, 18, Math.PI * 1.28),
+        ),
+        b.mMetal,
+        { pos: [0, -0.11, -0.03], rot: [Math.PI / 2, 0, Math.PI * 0.86], outline: false },
+      );
+      // Fukigaeshi winged ear turnbacks
+      const fukiGeo = geoPool.get('fukigaeshi', () => new THREE.BoxGeometry(0.09, 0.14, 0.04));
+      for (const sx of [-1, 1]) {
+        b.addPart(headGroup, fukiGeo, b.mMetal, {
+          pos: [sx * 0.29, 0.02, 0.07],
+          rot: [0, sx * 0.55, sx * 0.15],
+        });
+      }
+
+      // Dramatic sweeping Crescent Maedate crest (tallest crown on the board!)
       const crestGroup = new THREE.Group();
       crestGroup.position.set(0, 0.25, 0.24);
-      const hornGeo = geoPool.get('kabutoHorn', () => new THREE.ConeGeometry(0.055, 0.44, 8));
-      b.addPart(crestGroup, hornGeo, b.mMetal, { pos: [-0.15, 0.16, 0], rot: [0.1, 0, 0.62] });
-      b.addPart(crestGroup, hornGeo, b.mMetal, { pos: [0.15, 0.16, 0], rot: [0.1, 0, -0.62] });
+      // Sweeping curved crescent arc (torus arc) + tapered tips
       b.addPart(
         crestGroup,
-        geoPool.get('kabutoSun', () => new THREE.SphereGeometry(0.075, 12, 10)),
-        b.mGlow,
-        { pos: [0, 0.05, 0.02], outline: false },
+        geoPool.get('maedateArc', () => new THREE.TorusGeometry(0.25, 0.034, 8, 22, Math.PI * 1.18)),
+        b.mMetal,
+        { pos: [0, 0.22, 0], rot: [0.1, 0, Math.PI * 0.91] },
+      );
+      const hornTipGeo = geoPool.get('maedateTip', () => new THREE.ConeGeometry(0.036, 0.18, 7));
+      b.addPart(crestGroup, hornTipGeo, b.mMetal, { pos: [-0.24, 0.34, 0.01], rot: [0.1, 0, 0.38] });
+      b.addPart(crestGroup, hornTipGeo, b.mMetal, { pos: [0.24, 0.34, 0.01], rot: [0.1, 0, -0.38] });
+      // Central clan sun/moon jewel boss on forehead
+      b.addPart(
+        crestGroup,
+        geoPool.get('kabutoBoss', () => new THREE.CylinderGeometry(0.075, 0.075, 0.03, 14)),
+        b.mEmblem,
+        { pos: [0, 0.02, 0.03], rot: [Math.PI / 2, 0, 0], outline: false },
       );
       headGroup.add(crestGroup);
     }
@@ -930,14 +1305,22 @@ export function createPieceFactory(
       headGroup,
       leftArm,
       rightArm,
-      extras,
-      orbitGroup,
+      leftLeg,
+      rightLeg,
+      weaponGroup,
+      weaponTip,
+      weaponBasePos: weaponGroup.position.clone(),
+      weaponBaseRot: weaponGroup.rotation.clone(),
+      offhandGroup,
+      horseLegs,
+      horseTail,
+      horseHead,
+      archerGroup,
+      archerArrow,
+      sashimonoFlag,
       capeMesh,
-      earLeft,
-      earRight,
-      tails,
+      extras,
       faceMat,
-      mechaFace,
       shadowMeshes: b.shadowMeshes,
       materials: b.materials,
     };
@@ -955,7 +1338,7 @@ export function createPieceFactory(
     const parts = buildRigParts(piece.type, piece.color, uniforms, shadowsEnabled);
     animGroup.add(parts.bodyGroup);
 
-    // Phase offset so pieces don't breathe in eerie lockstep
+    // Phase offset so pieces breathe organically
     const phase = (square.charCodeAt(0) * 1.73 + Number(square[1]) * 2.41) % (Math.PI * 2);
 
     let currentPose: PiecePose = 'idle';
@@ -963,11 +1346,15 @@ export function createPieceFactory(
     let poseResolve: (() => void) | null = null;
     let currentExpr: FaceExpression = 'happy';
     let faintHold = false;
+    let deathHold = false;
     let victoryResolved = false;
 
     const baseHeadY = parts.headGroup.position.y;
     const baseLeftArmY = parts.leftArm.position.y;
     const baseRightArmY = parts.rightArm.position.y;
+    const baseArcherY = parts.archerGroup ? parts.archerGroup.position.y : 0;
+    const baseArrowZ = parts.archerArrow ? parts.archerArrow.position.z : 0;
+
     let userAuraColor: THREE.ColorRepresentation | null = null;
     let userAuraIntensity = 0;
     let poseAuraBoost = 0;
@@ -975,7 +1362,7 @@ export function createPieceFactory(
     function applyExpression(expr: FaceExpression): void {
       if (currentExpr === expr) return;
       currentExpr = expr;
-      parts.faceMat.map = faceAtlas.getFace(piece.color, expr, parts.mechaFace);
+      parts.faceMat.map = faceAtlas.getFace(piece.color, expr, false);
       parts.faceMat.needsUpdate = true;
     }
 
@@ -995,12 +1382,33 @@ export function createPieceFactory(
       parts.bodyGroup.position.set(0, 0, 0);
       parts.bodyGroup.rotation.set(0, 0, 0);
       parts.bodyGroup.scale.set(1, 1, 1);
+
       parts.headGroup.position.y = baseHeadY;
       parts.headGroup.rotation.set(0, 0, 0);
+
       parts.leftArm.position.y = baseLeftArmY;
       parts.leftArm.rotation.set(0, 0, 0);
       parts.rightArm.position.y = baseRightArmY;
       parts.rightArm.rotation.set(0, 0, 0);
+
+      if (parts.leftLeg) parts.leftLeg.rotation.set(0, 0, 0);
+      if (parts.rightLeg) parts.rightLeg.rotation.set(0, 0, 0);
+
+      parts.weaponGroup.position.copy(parts.weaponBasePos);
+      parts.weaponGroup.rotation.copy(parts.weaponBaseRot);
+
+      if (parts.horseLegs) {
+        for (const l of parts.horseLegs) l.rotation.set(0, 0, 0);
+      }
+      if (parts.horseHead) parts.horseHead.rotation.set(0, 0, 0);
+      if (parts.archerGroup) {
+        parts.archerGroup.position.y = baseArcherY;
+        parts.archerGroup.rotation.set(0, 0, 0);
+      }
+      if (parts.archerArrow) {
+        parts.archerArrow.position.z = baseArrowZ;
+      }
+
       poseAuraBoost = 0;
       syncAura();
     }
@@ -1018,11 +1426,18 @@ export function createPieceFactory(
       currentPose = pose;
       poseTime = 0;
       faintHold = false;
+      deathHold = false;
       victoryResolved = false;
       resetPoseTransforms();
-      applyExpression(poseToExpression(pose));
 
-      if (pose === 'idle' || pose === 'selected' || pose === 'worried') {
+      // Death starts with hurt grimace during clutch and flips to KO on collapse
+      if (pose === 'death') {
+        applyExpression('hurt');
+      } else {
+        applyExpression(poseToExpression(pose));
+      }
+
+      if (LOOPING_POSES.has(pose)) {
         if (pose === 'selected') {
           poseAuraBoost = 0.72;
           syncAura();
@@ -1054,140 +1469,427 @@ export function createPieceFactory(
 
     function updateExtras(t: number, amp: number): void {
       const tt = t + phase;
-      if (parts.orbitGroup) {
-        parts.orbitGroup.rotation.y = tt * (piece.type === 'q' ? 1.45 : 0.95) * amp;
-        parts.orbitGroup.position.y = (piece.type === 'q' ? 0.85 : 0.68) + Math.sin(tt * 2.2) * 0.04 * amp;
+      if (parts.sashimonoFlag) {
+        parts.sashimonoFlag.rotation.y = Math.sin(tt * 4.2) * 0.16 * amp;
       }
       if (parts.capeMesh) {
-        parts.capeMesh.rotation.x = 0.08 + Math.sin(tt * 2.1) * 0.1 * amp;
+        parts.capeMesh.rotation.x = 0.08 + Math.sin(tt * 2.4) * 0.11 * amp;
       }
-      if (parts.earLeft && parts.earRight) {
-        const twitch = Math.pow(Math.max(0, Math.sin(tt * 1.7)), 10) * 0.22 * amp;
-        parts.earLeft.rotation.z = 0.28 + twitch;
-        parts.earRight.rotation.z = -0.28 - twitch * 0.6;
+      if (parts.horseTail) {
+        parts.horseTail.rotation.y = Math.sin(tt * 3.0) * 0.22 * amp;
+        parts.horseTail.rotation.x = Math.cos(tt * 2.2) * 0.08 * amp;
       }
-      if (parts.tails) {
-        parts.tails.forEach((tail, idx) => {
-          tail.rotation.y = (idx - 1) * 0.58 + Math.sin(tt * 2.6 + idx * 0.9) * 0.14 * amp;
-          tail.rotation.x = 0.32 + Math.cos(tt * 2.1 + idx) * 0.08 * amp;
-        });
-      }
-      if (piece.type === 'p') {
-        // Headband ribbons & scarf flutter
+      if (piece.type === 'q') {
         parts.extras.forEach((ex, i) => {
-          ex.rotation.x = Math.sin(tt * 3.8 + i * 1.2) * 0.16 * amp;
-        });
-      } else if (piece.type === 'n') {
-        // Fox-fire wisp hovers gently
-        const wisp = parts.extras[0];
-        if (wisp) {
-          wisp.position.y = 0.72 + Math.sin(tt * 3.1) * 0.08 * amp;
-          wisp.rotation.y = tt * 2.0 * amp;
-        }
-      } else if (piece.type === 'q') {
-        // Magical girl ribbons & crown float
-        parts.extras.forEach((ex, i) => {
-          if (i < 2) ex.rotation.x = Math.sin(tt * 3.0 + i) * 0.14 * amp;
+          ex.rotation.x = Math.sin(tt * 3.4 + i * 1.1) * 0.15 * amp;
         });
       }
     }
 
     function update(dt: number, t: number, reducedMotion: boolean): void {
       poseTime += dt;
-      const amp = reducedMotion ? 0.2 : 1.0;
+      const amp = reducedMotion ? 0.22 : 1.0;
       const tt = t + phase;
       const bg = parts.bodyGroup;
+      const wg = parts.weaponGroup;
+      const wb = parts.weaponBaseRot;
 
       updateExtras(t, amp);
 
+      // ─────────── LOOPING POSES ───────────
       if (currentPose === 'idle') {
-        // Unique personality idle per piece type!
         if (piece.type === 'p') {
-          // Ninja: bouncy alert shinobi stance + subtle kunai ready bob
-          const bob = Math.abs(Math.sin(tt * 3.0)) * 0.035 * amp;
+          // Ashigaru: alert stance, slight spear bounce
+          const bob = Math.abs(Math.sin(tt * 2.8)) * 0.028 * amp;
           bg.position.y = bob;
-          bg.scale.set(1 + bob * 0.4, 1 - bob * 0.3, 1 + bob * 0.4);
-          parts.rightArm.rotation.x = -0.2 + Math.sin(tt * 3.0) * 0.15 * amp;
-          parts.leftArm.rotation.x = 0.15 - Math.sin(tt * 3.0) * 0.1 * amp;
+          parts.rightArm.rotation.x = -0.14 + Math.sin(tt * 2.8) * 0.08 * amp;
+          parts.leftArm.rotation.x = 0.1 - Math.sin(tt * 2.8) * 0.07 * amp;
         } else if (piece.type === 'n') {
-          // Kitsune: playful agile sway + head tilt
-          bg.position.y = Math.sin(tt * 2.5) * 0.028 * amp;
-          parts.headGroup.rotation.z = Math.sin(tt * 1.6) * 0.09 * amp;
-          parts.rightArm.rotation.x = Math.sin(tt * 2.5) * 0.1 * amp;
+          // Mounted samurai: gentle warhorse breathing & head nod
+          bg.position.y = Math.sin(tt * 2.4) * 0.022 * amp;
+          if (parts.horseHead) parts.horseHead.rotation.x = Math.sin(tt * 1.9) * 0.07 * amp;
+          parts.rightArm.rotation.x = Math.sin(tt * 2.4) * 0.08 * amp;
         } else if (piece.type === 'b') {
-          // Shrine-maiden: serene ethereal float
-          bg.position.y = 0.02 + Math.sin(tt * 1.9) * 0.04 * amp;
-          bg.rotation.z = Math.sin(tt * 1.2) * 0.03 * amp;
-          parts.rightArm.rotation.x = Math.sin(tt * 1.9) * 0.07 * amp;
+          // Sohei warrior-monk: calm poised sway
+          bg.position.y = Math.sin(tt * 1.8) * 0.025 * amp;
+          bg.rotation.z = Math.sin(tt * 1.1) * 0.025 * amp;
+          parts.rightArm.rotation.x = Math.sin(tt * 1.8) * 0.06 * amp;
         } else if (piece.type === 'r') {
-          // Mecha rook: steady hydraulic breath + radar head scan
-          const breath = Math.sin(tt * 2.2) * 0.025 * amp;
-          bg.scale.set(1 + breath * 0.6, 1 - breath * 0.5, 1 + breath * 0.6);
-          parts.headGroup.rotation.y = Math.sin(tt * 0.9) * 0.18 * amp;
+          // Yagura archer: alert parapet lookout scan
+          parts.headGroup.rotation.y = Math.sin(tt * 1.1) * 0.22 * amp;
+          parts.leftArm.rotation.x = -0.25 + Math.sin(tt * 1.6) * 0.05 * amp;
+          parts.rightArm.rotation.x = -0.22;
         } else if (piece.type === 'q') {
-          // Magical girl: airy buoyant float + cheerful wand sway
-          bg.position.y = 0.04 + Math.sin(tt * 2.4) * 0.055 * amp;
-          parts.headGroup.rotation.z = Math.sin(tt * 2.0) * 0.07 * amp;
-          parts.rightArm.rotation.z = -0.15 + Math.sin(tt * 2.4) * 0.14 * amp;
+          // Onna-musha: poised graceful warrior breath
+          bg.position.y = Math.sin(tt * 2.1) * 0.028 * amp;
+          parts.headGroup.rotation.z = Math.sin(tt * 1.5) * 0.05 * amp;
+          parts.rightArm.rotation.z = -0.08 + Math.sin(tt * 2.1) * 0.08 * amp;
         } else if (piece.type === 'k') {
-          // Samurai king: dignified commanding breath
+          // Daimyo: commanding warlord breath, gunbai fan poise, katana resting low at hip
           bg.position.y = Math.sin(tt * 1.5) * 0.02 * amp;
           parts.headGroup.rotation.y = Math.sin(tt * 0.7) * 0.08 * amp;
-          parts.rightArm.rotation.x = Math.sin(tt * 1.5) * 0.05 * amp;
+          parts.leftArm.rotation.x = -0.35 + Math.sin(tt * 1.5) * 0.08 * amp;
+          parts.rightArm.rotation.x = 0.25;
+          wg.rotation.set(wb.x + 0.35, wb.y, wb.z - 0.18);
         }
       } else if (currentPose === 'selected') {
-        // Excited hop + pulsing aura!
         const cycle = (poseTime * 3.8) % 1;
-        const hop = Math.sin(cycle * Math.PI) * 0.22 * amp;
-        const squash = cycle < 0.12 ? 1 - cycle * 1.2 * amp : 1 + Math.sin(cycle * Math.PI) * 0.1 * amp;
+        const hop = Math.sin(cycle * Math.PI) * 0.2 * amp;
+        const squash = cycle < 0.12 ? 1 - cycle * 1.1 * amp : 1 + Math.sin(cycle * Math.PI) * 0.09 * amp;
         bg.position.y = hop;
         bg.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
-        parts.leftArm.rotation.z = 0.45 * amp + Math.sin(poseTime * 8) * 0.15 * amp;
-        parts.rightArm.rotation.z = -0.45 * amp - Math.sin(poseTime * 8) * 0.15 * amp;
+        parts.leftArm.rotation.z = 0.4 * amp + Math.sin(poseTime * 8) * 0.12 * amp;
+        parts.rightArm.rotation.x = -0.65 * amp;
         poseAuraBoost = 0.55 + Math.sin(poseTime * 6.5) * 0.25;
         syncAura();
       } else if (currentPose === 'worried') {
-        // Nervous shivering + trembling head + flailing arms
-        const sh = reducedMotion ? 0.008 : 0.036;
+        const sh = reducedMotion ? 0.008 : 0.034;
         bg.position.x = Math.sin(poseTime * 46) * sh;
         bg.position.z = Math.cos(poseTime * 38) * sh * 0.6;
-        bg.position.y = Math.abs(Math.sin(poseTime * 14)) * 0.035 * amp;
+        bg.position.y = Math.abs(Math.sin(poseTime * 14)) * 0.03 * amp;
         parts.headGroup.rotation.z = Math.sin(poseTime * 22) * 0.12 * amp;
-        parts.leftArm.rotation.x = -0.7 + Math.sin(poseTime * 20) * 0.25 * amp;
-        parts.rightArm.rotation.x = -0.7 - Math.sin(poseTime * 20) * 0.25 * amp;
+        parts.leftArm.rotation.x = -0.7 + Math.sin(poseTime * 20) * 0.22 * amp;
+        parts.rightArm.rotation.x = -0.7 - Math.sin(poseTime * 20) * 0.22 * amp;
+      } else if (currentPose === 'guard') {
+        // Loop: combat stance, weapon raised across guard line, alert rhythmic sway
+        const sway = Math.sin(poseTime * 3.4) * amp;
+        bg.position.y = -0.04 * amp + Math.sin(poseTime * 3.4) * 0.018 * amp;
+        bg.rotation.y = -0.22 + sway * 0.06;
+        bg.rotation.x = 0.08 * amp;
+        if (piece.type === 'r') {
+          // Archer aims drawn bow steadily forward
+          parts.leftArm.rotation.x = -0.85;
+          parts.rightArm.rotation.x = -0.75;
+          parts.rightArm.rotation.y = 0.25;
+          if (parts.archerArrow) parts.archerArrow.position.z = baseArrowZ - 0.06;
+        } else {
+          parts.rightArm.rotation.x = -0.95 + sway * 0.08;
+          parts.rightArm.rotation.y = -0.28;
+          parts.leftArm.rotation.x = -0.75 - sway * 0.06;
+          parts.leftArm.rotation.y = 0.3;
+          wg.rotation.set(wb.x + 0.32, wb.y, wb.z + 0.38);
+        }
+        if (parts.leftLeg && parts.rightLeg) {
+          parts.leftLeg.rotation.x = -0.22;
+          parts.rightLeg.rotation.x = 0.22;
+        }
+      } else if (currentPose === 'charge') {
+        // Loop: aggressive forward running lean (+Z), legs & arms pumping dynamically
+        const stride = poseTime * 14.0;
+        const s = Math.sin(stride);
+        const c = Math.cos(stride);
+        if (piece.type === 'n' && parts.horseLegs) {
+          // Chibi warhorse full gallop!
+          bg.rotation.x = 0.18 * amp + c * 0.08 * amp;
+          bg.position.y = Math.abs(s) * 0.08 * amp;
+          parts.horseLegs[0].rotation.x = s * 0.72 * amp;
+          parts.horseLegs[1].rotation.x = Math.sin(stride + 0.65) * 0.72 * amp;
+          parts.horseLegs[2].rotation.x = -s * 0.72 * amp;
+          parts.horseLegs[3].rotation.x = -Math.sin(stride + 0.65) * 0.72 * amp;
+          if (parts.horseHead) parts.horseHead.rotation.x = 0.15 + s * 0.12 * amp;
+          parts.rightArm.rotation.x = -1.15 + s * 0.18 * amp;
+          wg.rotation.set(wb.x + 0.45, wb.y, wb.z);
+        } else if (piece.type === 'r') {
+          // Yagura siege tower rolls forward rumbling; archer braces bow
+          bg.rotation.x = 0.1 * amp;
+          bg.rotation.z = s * 0.05 * amp;
+          bg.position.y = Math.abs(s) * 0.03 * amp;
+          parts.leftArm.rotation.x = -0.9;
+          parts.rightArm.rotation.x = -0.8;
+        } else {
+          // Foot samurai charging sprint
+          bg.rotation.x = 0.26 * amp;
+          bg.position.y = Math.abs(s) * 0.065 * amp;
+          bg.rotation.z = s * 0.06 * amp;
+          if (parts.leftLeg && parts.rightLeg) {
+            parts.leftLeg.rotation.x = s * 0.75 * amp;
+            parts.rightLeg.rotation.x = -s * 0.75 * amp;
+          }
+          parts.leftArm.rotation.x = -s * 0.7 * amp - 0.3;
+          parts.rightArm.rotation.x = -0.65 + s * 0.35 * amp;
+          wg.rotation.set(wb.x + 0.55, wb.y, wb.z);
+        }
+      } else if (currentPose === 'cower') {
+        // Loop: crouched low, hands up defensively, rapid trembling, terrified face!
+        const tremble = reducedMotion ? 0.007 : 0.036;
+        bg.position.y = -0.11 * amp;
+        bg.position.x = Math.sin(poseTime * 54) * tremble;
+        bg.position.z = -0.08 * amp + Math.cos(poseTime * 47) * tremble * 0.6;
+        bg.rotation.x = -0.14 * amp;
+        bg.scale.set(1 + 0.08 * amp, 1 - 0.12 * amp, 1 + 0.08 * amp);
+        parts.headGroup.rotation.x = 0.18 * amp;
+        parts.headGroup.rotation.z = Math.sin(poseTime * 28) * 0.12 * amp;
+        // Both hands thrown up in front of face in terror
+        parts.leftArm.rotation.x = -1.65 + Math.sin(poseTime * 26) * 0.16 * amp;
+        parts.leftArm.rotation.z = -0.35;
+        parts.rightArm.rotation.x = -1.65 - Math.sin(poseTime * 26) * 0.16 * amp;
+        parts.rightArm.rotation.z = 0.35;
+        wg.rotation.set(wb.x - 0.5, wb.y, wb.z + 0.55);
+      } else if (currentPose === 'menace') {
+        // Loop: slow intimidating weapon point straight toward +Z opponent!
+        const pulse = Math.sin(poseTime * 2.2) * amp;
+        const ramp = Math.min(1, poseTime / 0.35);
+        bg.rotation.x = (0.14 + pulse * 0.025) * ramp * amp;
+        bg.rotation.y = -0.18 * ramp;
+        bg.position.z = 0.08 * ramp * amp;
+        parts.headGroup.rotation.x = -0.08 * ramp;
+        parts.headGroup.rotation.y = 0.16 * ramp;
+        if (piece.type === 'r') {
+          // Archer aims drawn arrow dead-on at target
+          parts.leftArm.rotation.x = -1.05 * ramp;
+          parts.rightArm.rotation.x = -1.0 * ramp;
+          if (parts.archerArrow) parts.archerArrow.position.z = baseArrowZ - 0.12 * ramp;
+        } else {
+          // Slowly extend weapon straight forward toward opponent (+Z)
+          parts.rightArm.rotation.x = (-1.38 + pulse * 0.05) * ramp;
+          parts.rightArm.rotation.z = 0.12 * ramp;
+          wg.rotation.set(wb.x + 1.08 * ramp, wb.y, wb.z);
+          parts.leftArm.rotation.x = 0.25 * ramp;
+        }
+      }
+
+      // ─────────── ONE-SHOT POSES ───────────
+      else if (currentPose === 'strike') {
+        // One-shot (~0.35s): coiled wind-up -> BIG visible weapon arc toward +facing -> follow-through
+        const dur = reducedMotion ? 0.22 : 0.35;
+        const p = Math.min(1, poseTime / dur);
+        if (piece.type === 'r') {
+          // Archer draws bowstring deeply, then snaps arrow loose with recoil!
+          if (p < 0.36) {
+            const k = p / 0.36;
+            parts.leftArm.rotation.x = -1.05 * k;
+            parts.rightArm.rotation.x = -1.1 * k;
+            if (parts.archerArrow) parts.archerArrow.position.z = baseArrowZ - 0.18 * k;
+            bg.rotation.x = -0.08 * k * amp;
+          } else if (p < 0.72) {
+            const k = (p - 0.36) / 0.36;
+            const e = 1 - (1 - k) * (1 - k);
+            parts.leftArm.rotation.x = -1.05 - 0.18 * e;
+            parts.rightArm.rotation.x = -1.1 + 1.45 * e;
+            if (parts.archerArrow) parts.archerArrow.position.z = baseArrowZ - 0.18 + 0.58 * e;
+            bg.rotation.x = (-0.08 + 0.16 * e) * amp;
+          } else {
+            const inv = 1 - (p - 0.72) / 0.28;
+            parts.leftArm.rotation.x = -1.23 * inv;
+            parts.rightArm.rotation.x = 0.35 * inv;
+            if (parts.archerArrow) parts.archerArrow.position.z = baseArrowZ + 0.4 * inv;
+            bg.rotation.x = 0.08 * inv * amp;
+          }
+        } else {
+          // Big dramatic samurai slash / thrust arc!
+          if (p < 0.25) {
+            // Fast wind-up raising weapon high behind right shoulder
+            const k = p / 0.25;
+            bg.position.z = -0.14 * k * amp;
+            bg.rotation.y = -0.55 * k * amp;
+            bg.rotation.x = -0.18 * k * amp;
+            parts.rightArm.rotation.set(-2.05 * k, -0.35 * k, -0.35 * k);
+            parts.leftArm.rotation.x = 0.4 * k;
+            wg.rotation.set(wb.x - 0.72 * k, wb.y, wb.z - 0.4 * k);
+          } else if (p < 0.74) {
+            // Explosive diagonal sweeping cut across +Z!
+            const k = (p - 0.25) / 0.49;
+            const e = 1 - Math.pow(1 - k, 3);
+            bg.position.z = (-0.14 + 0.44 * e) * amp;
+            bg.position.y = Math.sin(k * Math.PI) * 0.09 * amp;
+            bg.rotation.y = (-0.55 + 1.18 * e) * amp;
+            bg.rotation.x = (-0.18 + 0.46 * e) * amp;
+            // Right arm + weapon sweep > 3 radians combined so weaponTip carves a massive visible arc!
+            parts.rightArm.rotation.set(
+              -2.05 + 3.15 * e,
+              -0.35 + 1.05 * e,
+              -0.35 + 0.85 * e,
+            );
+            parts.leftArm.rotation.x = 0.4 - 0.85 * e;
+            wg.rotation.set(
+              wb.x - 0.72 + 2.05 * e,
+              wb.y,
+              wb.z - 0.4 + 1.05 * e,
+            );
+          } else {
+            // Crisp follow-through recovery
+            const inv = 1 - (p - 0.74) / 0.26;
+            bg.position.z = 0.3 * inv * amp;
+            bg.rotation.y = 0.63 * inv * amp;
+            bg.rotation.x = 0.28 * inv * amp;
+            parts.rightArm.rotation.set(1.1 * inv, 0.7 * inv, 0.5 * inv);
+            parts.leftArm.rotation.x = -0.45 * inv;
+            wg.rotation.set(wb.x + 1.33 * inv, wb.y, wb.z + 0.65 * inv);
+          }
+        }
+        if (p >= 1) {
+          resetPoseTransforms();
+          currentPose = 'idle';
+          applyExpression('happy');
+          finishPendingPose();
+        }
+      } else if (currentPose === 'parry') {
+        // One-shot (~0.30s): snap weapon into diagonal block + impact recoil + recover
+        const dur = reducedMotion ? 0.18 : 0.3;
+        const p = Math.min(1, poseTime / dur);
+        if (p < 0.24) {
+          const k = p / 0.24;
+          bg.rotation.y = -0.3 * k * amp;
+          parts.rightArm.rotation.set(-1.35 * k, -0.6 * k, 0.25 * k);
+          parts.leftArm.rotation.set(-1.15 * k, 0.45 * k, 0);
+          wg.rotation.set(wb.x + 0.15 * k, wb.y, wb.z + 0.95 * k);
+        } else if (p < 0.65) {
+          const k = (p - 0.24) / 0.41;
+          const recoil = Math.sin(k * Math.PI);
+          bg.position.z = -0.16 * recoil * amp;
+          bg.rotation.x = -0.18 * recoil * amp;
+          bg.rotation.y = (-0.3 - 0.12 * recoil) * amp;
+          const vib = Math.sin(k * Math.PI * 6) * 0.09 * recoil * amp;
+          parts.rightArm.rotation.set(-1.35 + vib, -0.6, 0.25);
+          parts.leftArm.rotation.set(-1.15, 0.45, 0);
+          wg.rotation.set(wb.x + 0.15, wb.y, wb.z + 0.95 + vib);
+        } else {
+          const inv = 1 - (p - 0.65) / 0.35;
+          bg.rotation.y = -0.3 * inv * amp;
+          parts.rightArm.rotation.set(-1.35 * inv, -0.6 * inv, 0.25 * inv);
+          parts.leftArm.rotation.set(-1.15 * inv, 0.45 * inv, 0);
+          wg.rotation.set(wb.x + 0.15 * inv, wb.y, wb.z + 0.95 * inv);
+        }
+        if (p >= 1) {
+          resetPoseTransforms();
+          currentPose = 'idle';
+          applyExpression('happy');
+          finishPendingPose();
+        }
+      } else if (currentPose === 'stagger') {
+        // One-shot (~0.40s): knocked backward off-balance stumble, then regains footing
+        const dur = reducedMotion ? 0.22 : 0.4;
+        const p = Math.min(1, poseTime / dur);
+        const env = Math.sin(p * Math.PI);
+        bg.position.z = -0.28 * env * amp;
+        bg.position.y = 0.06 * Math.sin(p * Math.PI * 2) * (1 - p) * amp;
+        bg.rotation.x = -0.4 * env * amp;
+        bg.rotation.z = Math.sin(p * Math.PI * 2.5) * 0.26 * env * amp;
+        bg.scale.set(1 + 0.12 * env * amp, 1 - 0.12 * env * amp, 1 + 0.12 * env * amp);
+        parts.leftArm.rotation.set(-0.3 * env, 0, 0.95 * env);
+        parts.rightArm.rotation.set(-0.2 * env, 0, -0.95 * env);
+        wg.rotation.set(wb.x - 0.45 * env, wb.y, wb.z - 0.35 * env);
+        if (p >= 1) {
+          resetPoseTransforms();
+          currentPose = 'idle';
+          applyExpression('happy');
+          finishPendingPose();
+        }
+      } else if (currentPose === 'death') {
+        // One-shot (~1.0s): clutch -> kneel -> collapse, then HOLD lying pose with KO face!
+        const dur = reducedMotion ? 0.42 : 1.0;
+        const p = Math.min(1, poseTime / dur);
+        if (!deathHold) {
+          if (p < 0.34) {
+            // Phase 1: Clutch chest in shock
+            const k = p / 0.34;
+            const shudder = Math.sin(k * Math.PI * 5) * 0.03 * amp;
+            bg.position.x = shudder;
+            bg.position.z = -0.06 * k * amp;
+            bg.rotation.x = 0.24 * k * amp;
+            parts.headGroup.rotation.x = 0.2 * k;
+            parts.leftArm.rotation.set(-1.15 * k, 0.55 * k, -0.25 * k);
+            parts.rightArm.rotation.set(0.35 * k, 0, -0.25 * k);
+            wg.rotation.set(wb.x + 0.5 * k, wb.y, wb.z - 0.4 * k);
+          } else if (p < 0.64) {
+            // Phase 2: Drop to knees, head hangs heavy
+            const k = (p - 0.34) / 0.3;
+            const e = k * k;
+            bg.position.x = 0;
+            bg.position.y = -0.16 * e * amp;
+            bg.position.z = (-0.06 - 0.04 * e) * amp;
+            bg.rotation.x = (0.24 + 0.34 * e) * amp;
+            parts.headGroup.rotation.x = 0.2 + 0.28 * e;
+            parts.leftArm.rotation.set(-1.15 + 0.4 * e, 0.55 * (1 - e), -0.25);
+            parts.rightArm.rotation.set(0.35 + 0.25 * e, 0, -0.25 - 0.35 * e);
+            if (parts.leftLeg && parts.rightLeg) {
+              parts.leftLeg.rotation.x = 0.85 * e;
+              parts.rightLeg.rotation.x = 0.85 * e;
+            }
+          } else {
+            // Phase 3: Collapse flat onto the battlefield -> KO face!
+            applyExpression('ko');
+            const k = (p - 0.64) / 0.36;
+            const fall = k < 0.82 ? Math.pow(k / 0.82, 2) : 1 - Math.sin(((k - 0.82) / 0.18) * Math.PI) * 0.07;
+            bg.rotation.x = (0.58 - (0.58 + Math.PI * 0.46) * fall);
+            bg.rotation.z = 0.3 * fall;
+            bg.position.y = -0.16 * (1 - fall) + 0.15 * fall;
+            bg.position.z = -0.1 - 0.12 * fall;
+            parts.headGroup.rotation.x = 0.48 * (1 - fall);
+            parts.leftArm.rotation.set(-0.75 * (1 - fall), 0, 1.05 * fall);
+            parts.rightArm.rotation.set(0.6 * (1 - fall), 0, -1.05 * fall);
+          }
+
+          if (p >= 1) {
+            applyExpression('ko');
+            // Lock clean final lying pose
+            bg.rotation.set(-Math.PI * 0.46, 0, 0.3);
+            bg.position.set(0, 0.15, -0.22);
+            parts.headGroup.rotation.set(0, 0, 0);
+            parts.leftArm.rotation.set(0, 0, 1.05);
+            parts.rightArm.rotation.set(0, 0, -1.05);
+            deathHold = true;
+            finishPendingPose();
+          }
+        }
+      } else if (currentPose === 'bow') {
+        // One-shot (~0.75s): dignified samurai bow forward, pause, rise cleanly
+        const dur = reducedMotion ? 0.35 : 0.75;
+        const p = Math.min(1, poseTime / dur);
+        let depth = 0;
+        if (p < 0.35) {
+          const k = p / 0.35;
+          depth = k * k * (3 - 2 * k);
+        } else if (p < 0.68) {
+          depth = 1;
+        } else {
+          const k = (p - 0.68) / 0.32;
+          depth = 1 - k * k * (3 - 2 * k);
+        }
+        bg.rotation.x = 0.46 * depth * amp;
+        bg.position.z = 0.06 * depth * amp;
+        parts.headGroup.rotation.x = 0.24 * depth * amp;
+        parts.leftArm.rotation.set(0.18 * depth, 0, 0.08 * depth);
+        parts.rightArm.rotation.set(0.24 * depth, 0, -0.08 * depth);
+        wg.rotation.set(wb.x + 0.15 * depth, wb.y, wb.z - 0.2 * depth);
+        if (p >= 1) {
+          resetPoseTransforms();
+          currentPose = 'idle';
+          applyExpression('happy');
+          finishPendingPose();
+        }
       } else if (currentPose === 'attack') {
         // One-shot wind-up + forward lunge along +Z + recovery (~0.52s)
         const dur = reducedMotion ? 0.28 : 0.52;
         const p = Math.min(1, poseTime / dur);
         if (p < 0.38) {
-          // Wind-up crouch & pull back
           const k = p / 0.38;
-          bg.position.z = -0.22 * k * amp;
+          bg.position.z = -0.2 * k * amp;
           bg.position.y = -0.04 * k * amp;
-          bg.rotation.x = -0.22 * k * amp;
-          bg.scale.set(1 + 0.12 * k * amp, 1 - 0.14 * k * amp, 1 + 0.12 * k * amp);
+          bg.rotation.x = -0.2 * k * amp;
+          bg.scale.set(1 + 0.1 * k * amp, 1 - 0.12 * k * amp, 1 + 0.1 * k * amp);
           parts.rightArm.rotation.x = -1.65 * k;
-          parts.leftArm.rotation.x = 0.5 * k;
+          parts.leftArm.rotation.x = 0.45 * k;
+          wg.rotation.set(wb.x - 0.4 * k, wb.y, wb.z);
         } else if (p < 0.68) {
-          // Explosive forward lunge strike!
           const k = (p - 0.38) / 0.3;
           const easeOut = 1 - (1 - k) * (1 - k);
-          bg.position.z = (-0.22 + 0.72 * easeOut) * amp;
-          bg.position.y = Math.sin(k * Math.PI) * 0.18 * amp;
-          bg.rotation.x = (-0.22 + 0.56 * easeOut) * amp;
-          bg.scale.set(1 - 0.1 * easeOut * amp, 1 + 0.14 * easeOut * amp, 1 + 0.16 * easeOut * amp);
-          parts.rightArm.rotation.x = -1.65 + 2.45 * easeOut;
-          parts.leftArm.rotation.x = 0.5 - 0.9 * easeOut;
+          bg.position.z = (-0.2 + 0.68 * easeOut) * amp;
+          bg.position.y = Math.sin(k * Math.PI) * 0.16 * amp;
+          bg.rotation.x = (-0.2 + 0.52 * easeOut) * amp;
+          bg.scale.set(1 - 0.08 * easeOut * amp, 1 + 0.12 * easeOut * amp, 1 + 0.14 * easeOut * amp);
+          parts.rightArm.rotation.x = -1.65 + 2.5 * easeOut;
+          parts.leftArm.rotation.x = 0.45 - 0.85 * easeOut;
+          wg.rotation.set(wb.x - 0.4 + 1.45 * easeOut, wb.y, wb.z + 0.4 * easeOut);
         } else {
-          // Smooth recovery to neutral
-          const k = (p - 0.68) / 0.32;
-          const inv = 1 - k;
-          bg.position.z = 0.5 * inv * amp;
+          const inv = 1 - (p - 0.68) / 0.32;
+          bg.position.z = 0.48 * inv * amp;
           bg.position.y = 0;
-          bg.rotation.x = 0.34 * inv * amp;
-          bg.scale.set(1 - 0.1 * inv * amp, 1 + 0.14 * inv * amp, 1 + 0.16 * inv * amp);
-          parts.rightArm.rotation.x = 0.8 * inv;
+          bg.rotation.x = 0.32 * inv * amp;
+          bg.scale.set(1 - 0.08 * inv * amp, 1 + 0.12 * inv * amp, 1 + 0.14 * inv * amp);
+          parts.rightArm.rotation.x = 0.85 * inv;
           parts.leftArm.rotation.x = -0.4 * inv;
+          wg.rotation.set(wb.x + 1.05 * inv, wb.y, wb.z + 0.4 * inv);
         }
         if (p >= 1) {
           resetPoseTransforms();
@@ -1196,17 +1898,16 @@ export function createPieceFactory(
           finishPendingPose();
         }
       } else if (currentPose === 'hit') {
-        // One-shot recoil / flinch (~0.38s)
         const dur = reducedMotion ? 0.2 : 0.38;
         const p = Math.min(1, poseTime / dur);
         const env = Math.sin(p * Math.PI);
-        bg.position.z = -0.26 * env * amp;
-        bg.position.y = 0.1 * env * amp;
-        bg.rotation.x = -0.42 * env * amp;
+        bg.position.z = -0.24 * env * amp;
+        bg.position.y = 0.09 * env * amp;
+        bg.rotation.x = -0.38 * env * amp;
         bg.rotation.z = Math.sin(p * Math.PI * 5) * 0.14 * env * amp;
-        bg.scale.set(1 + 0.16 * env * amp, 1 - 0.18 * env * amp, 1 + 0.16 * env * amp);
-        parts.leftArm.rotation.z = 0.9 * env;
-        parts.rightArm.rotation.z = -0.9 * env;
+        bg.scale.set(1 + 0.14 * env * amp, 1 - 0.16 * env * amp, 1 + 0.14 * env * amp);
+        parts.leftArm.rotation.z = 0.85 * env;
+        parts.rightArm.rotation.z = -0.85 * env;
         if (p >= 1) {
           resetPoseTransforms();
           currentPose = 'idle';
@@ -1214,45 +1915,41 @@ export function createPieceFactory(
           finishPendingPose();
         }
       } else if (currentPose === 'faint') {
-        // One-shot dramatic collapse that HOLDS its KO end pose!
         const dur = reducedMotion ? 0.3 : 0.65;
         const p = Math.min(1, poseTime / dur);
         if (!faintHold) {
           if (p < 0.3) {
-            // Dizzy stagger upward
             const k = p / 0.3;
-            bg.position.y = Math.sin(k * Math.PI) * 0.16 * amp;
-            bg.rotation.z = Math.sin(k * Math.PI * 3) * 0.25 * amp;
+            bg.position.y = Math.sin(k * Math.PI) * 0.15 * amp;
+            bg.rotation.z = Math.sin(k * Math.PI * 3) * 0.24 * amp;
             bg.rotation.x = -0.2 * k;
           } else {
-            // Topple backward/sideways with bounce
             const k = (p - 0.3) / 0.7;
             const bounce = k < 0.8 ? (k / 0.8) * (k / 0.8) : 1 - Math.sin(((k - 0.8) / 0.2) * Math.PI) * 0.08;
             bg.rotation.x = -0.2 - bounce * (Math.PI * 0.44);
             bg.rotation.z = bounce * 0.28;
-            bg.position.y = 0.14 * (1 - bounce) + 0.12 * bounce;
+            bg.position.y = 0.14 * (1 - bounce) + 0.13 * bounce;
             bg.position.z = -0.18 * bounce;
           }
-          parts.leftArm.rotation.z = 1.1 * p;
-          parts.rightArm.rotation.z = -1.1 * p;
+          parts.leftArm.rotation.z = 1.05 * p;
+          parts.rightArm.rotation.z = -1.05 * p;
           if (p >= 1) {
             faintHold = true;
             finishPendingPose();
           }
         }
       } else if (currentPose === 'victory') {
-        // Joyful cheer jumps — resolves after first cheer (~0.82s), then keeps happily cheering!
         const firstDur = reducedMotion ? 0.35 : 0.82;
         const cycle = (poseTime * 2.4) % 1;
-        const hop = Math.sin(cycle * Math.PI) * 0.32 * amp;
+        const hop = Math.sin(cycle * Math.PI) * 0.3 * amp;
         bg.position.y = hop;
-        bg.rotation.y = Math.sin(poseTime * 3.2) * 0.22 * amp;
-        const stretch = 1 + Math.sin(cycle * Math.PI) * 0.12 * amp;
+        bg.rotation.y = Math.sin(poseTime * 3.2) * 0.2 * amp;
+        const stretch = 1 + Math.sin(cycle * Math.PI) * 0.11 * amp;
         bg.scale.set(1 / Math.sqrt(stretch), stretch, 1 / Math.sqrt(stretch));
-        parts.leftArm.rotation.z = 1.25 + Math.sin(poseTime * 10) * 0.2 * amp;
-        parts.rightArm.rotation.z = -1.25 - Math.sin(poseTime * 10) * 0.2 * amp;
-        parts.leftArm.rotation.x = -0.35;
-        parts.rightArm.rotation.x = -0.35;
+        parts.leftArm.rotation.z = 1.2 + Math.sin(poseTime * 10) * 0.18 * amp;
+        parts.rightArm.rotation.z = -1.2 - Math.sin(poseTime * 10) * 0.18 * amp;
+        parts.leftArm.rotation.x = -0.45;
+        parts.rightArm.rotation.x = -0.65;
         if (!victoryResolved && poseTime >= firstDur) {
           victoryResolved = true;
           finishPendingPose();
@@ -1276,6 +1973,7 @@ export function createPieceFactory(
     const rig: InternalPieceRig = {
       root,
       animGroup,
+      weaponTip: parts.weaponTip,
       type: piece.type,
       color: piece.color,
       square,
@@ -1303,6 +2001,10 @@ export function createPieceFactory(
     create,
     dispose() {
       geoPool.dispose();
+      monFlagTex.w.dispose();
+      monFlagTex.b.dispose();
+      monEmblemTex.w.dispose();
+      monEmblemTex.b.dispose();
     },
   };
 }

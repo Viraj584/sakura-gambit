@@ -2,7 +2,24 @@ import type { Color, PiecePose, SceneQuality, Square } from '../contracts';
 import { createGameEngine } from '../game';
 import { createBoardScene } from './index';
 
-const ALL_POSES: PiecePose[] = ['idle', 'selected', 'attack', 'hit', 'faint', 'victory', 'worried'];
+const ALL_POSES: PiecePose[] = [
+  'idle',
+  'selected',
+  'attack',
+  'hit',
+  'faint',
+  'victory',
+  'worried',
+  'guard',
+  'charge',
+  'strike',
+  'parry',
+  'stagger',
+  'death',
+  'cower',
+  'menace',
+  'bow',
+];
 
 const stage = document.getElementById('stage')!;
 const statusEl = document.getElementById('status')!;
@@ -79,7 +96,7 @@ for (const pose of ALL_POSES) {
 }
 applyPoseAll('idle');
 
-// Cycle poses automatically so preview immediately showcases every expression & animation
+// Cycle poses automatically so preview immediately showcases every combat & ceremony animation
 let cycleTimer = window.setInterval(() => {
   if (!autoCycle) return;
   currentPoseIdx = (currentPoseIdx + 1) % ALL_POSES.length;
@@ -94,7 +111,7 @@ autoBtn.onclick = () => {
 
 flipBtn.onclick = () => {
   side = side === 'w' ? 'b' : 'w';
-  flipBtn.textContent = `Flip Side (${side === 'w' ? 'Dawn' : 'Dusk'})`;
+  flipBtn.textContent = `Flip Side (${side === 'w' ? 'Crimson Sun' : 'Indigo Moon'})`;
   void scene.setPerspective(side, true);
 };
 
@@ -124,7 +141,7 @@ auraBtn.onclick = () => {
   for (const sq of allOccupiedSquares()) {
     const rig = scene.getRig(sq);
     if (!rig) continue;
-    rig.setAura(auraOn ? (rig.color === 'w' ? '#ffd36e' : '#56ebff') : null, 1.4);
+    rig.setAura(auraOn ? (rig.color === 'w' ? '#ff6e3a' : '#7a9cff') : null, 1.4);
   }
 };
 
@@ -166,11 +183,11 @@ scene.onSquareClick((sq) => {
   scene.setHighlights('selected', [sq]);
   const rig = scene.getRig(sq);
   statusEl.textContent = rig
-    ? `Clicked ${sq} (${rig.color === 'w' ? 'Dawn' : 'Dusk'} ${rig.type.toUpperCase()})`
+    ? `Clicked ${sq} (${rig.color === 'w' ? 'Crimson Sun' : 'Indigo Moon'} ${rig.type.toUpperCase()} · tip: ${rig.weaponTip ? 'OK' : 'none'})`
     : `Clicked empty square ${sq}`;
   if (rig) {
-    void rig.setPose('selected');
-    void scene.camera_focus(scene.squareToWorld(sq), { distance: 6.8, duration: 0.5 });
+    void rig.setPose('strike');
+    void scene.camera_focus(scene.squareToWorld(sq), { distance: 6.4, duration: 0.5 });
   }
 });
 

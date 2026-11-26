@@ -49,7 +49,7 @@ export const createBoardScene: CreateBoardScene = (initialQuality: SceneQuality)
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.06;
   renderer.shadowMap.enabled = quality.tier === 'high';
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.tier === 'high' ? 2 : 1.5));
@@ -58,14 +58,15 @@ export const createBoardScene: CreateBoardScene = (initialQuality: SceneQuality)
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.touchAction = 'none';
 
-  // 2. Scene & Twilight Anime Lighting
+  // 2. Scene & Blood-Red Sunset Battlefield Lighting
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(0x1a1330, 0.0115);
+  scene.fog = new THREE.FogExp2(0x281016, 0.0105);
 
-  const hemiLight = new THREE.HemisphereLight(0xffdced, 0x2f2054, 1.38);
+  const hemiLight = new THREE.HemisphereLight(0xffc09c, 0x2a1826, 1.32);
   scene.add(hemiLight);
 
-  const keyLight = new THREE.DirectionalLight(0xfff1e4, 2.25);
+  // Warm sunset golden key light
+  const keyLight = new THREE.DirectionalLight(0xffe0be, 2.2);
   keyLight.position.set(7.5, 13.5, 8.0);
   keyLight.castShadow = quality.tier === 'high';
   keyLight.shadow.mapSize.set(2048, 2048);
@@ -79,15 +80,15 @@ export const createBoardScene: CreateBoardScene = (initialQuality: SceneQuality)
   keyLight.shadow.normalBias = 0.02;
   scene.add(keyLight);
 
-  // Soft anime rim directional light from behind the board
-  const rimLight = new THREE.DirectionalLight(0x88d6ff, 1.05);
-  rimLight.position.set(-6.5, 7.5, -10.5);
+  // Fiery sunset crimson-amber backlight from the low setting sun (-Z)
+  const rimLight = new THREE.DirectionalLight(0xff6b3b, 1.35);
+  rimLight.position.set(1.5, 6.5, -13.0);
   scene.add(rimLight);
 
-  // Warm shrine lantern ambient fill light (active on high tier)
-  const accentLight = new THREE.PointLight(0xff9ecd, quality.tier === 'high' ? 1.6 : 0, 22, 1.6);
-  accentLight.position.set(0, 3.6, -5.2);
-  scene.add(accentLight);
+  // Cool dusk fill light so Indigo Moon silver trim stays crisp & legible
+  const fillLight = new THREE.DirectionalLight(0x88aeff, 0.55);
+  fillLight.position.set(-8.5, 7.0, 6.0);
+  scene.add(fillLight);
 
   // 3. Camera, Post, Shared Assets, Arena, Board, Rigs, FX Layer
   const cameraRig = createCameraRig(quality.reducedMotion);
@@ -146,7 +147,6 @@ export const createBoardScene: CreateBoardScene = (initialQuality: SceneQuality)
   }
 
   function createRig(piece: Piece, sq: Square): PieceRig {
-    // Replace any existing rig on `sq`
     if (rigs.has(sq)) {
       removeRig(sq);
     }
@@ -226,7 +226,6 @@ export const createBoardScene: CreateBoardScene = (initialQuality: SceneQuality)
   }
 
   function syncToState(state: GameState): void {
-    // Cancel all in-flight move animations and dispose old rigs
     while (moveAnims.length > 0) {
       const a = moveAnims.pop()!;
       a.resolve();
@@ -236,7 +235,6 @@ export const createBoardScene: CreateBoardScene = (initialQuality: SceneQuality)
     }
     rigs.clear();
 
-    // board[rankIndex 0..7 from rank 8 down][file 0..7 from a]
     for (let rankIdx = 0; rankIdx < 8; rankIdx++) {
       const rank = 7 - rankIdx;
       const row = state.board[rankIdx];
@@ -259,7 +257,6 @@ export const createBoardScene: CreateBoardScene = (initialQuality: SceneQuality)
     pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointerNdc, camera);
 
-    // 1. Check piece rigs first (forgiving tall character hitboxes map to rig.square)
     const pieceHits = raycaster.intersectObjects(rigsGroup.children, true);
     for (const hit of pieceHits) {
       if (hit.object.userData.isOutline) continue;
@@ -271,7 +268,6 @@ export const createBoardScene: CreateBoardScene = (initialQuality: SceneQuality)
       }
     }
 
-    // 2. Fall back to the 64 board squares
     const boardHits = raycaster.intersectObjects(board.pickTargets, false);
     if (boardHits.length > 0) {
       const sq = boardHits[0].object.userData.square as Square | undefined;
@@ -309,7 +305,7 @@ export const createBoardScene: CreateBoardScene = (initialQuality: SceneQuality)
       const dx = e.clientX - pointerDownX;
       const dy = e.clientY - pointerDownY;
       hasPointerDown = false;
-      if (dx * dx + dy * dy > 64) return; // ignore drag gestures
+      if (dx * dx + dy * dy > 64) return;
     }
     const sq = resolveSquareAtClient(e.clientX, e.clientY);
     if (sq) {
@@ -346,24 +342,20 @@ export const createBoardScene: CreateBoardScene = (initialQuality: SceneQuality)
       const p = Math.min(1, a.elapsed / a.duration);
 
       if (p < 0.12) {
-        // Anticipation crouch before takeoff
         const k = p / 0.12;
         const sy = 1 - 0.14 * Math.sin(k * Math.PI) * sqAmp;
         const sxz = 1 / Math.sqrt(sy);
         a.rig.animGroup.scale.set(sxz, sy, sxz);
         a.rig.root.position.copy(a.fromPos);
       } else if (p < 0.84) {
-        // Parabolic arc jump
         const u = (p - 0.12) / 0.72;
         const hEase = easeInOutCubic(u);
         a.rig.root.position.lerpVectors(a.fromPos, a.toPos, hEase);
         a.rig.root.position.y += 4 * u * (1 - u) * a.arc;
-        // Mid-air vertical stretch near takeoff/landing slope
         const stretch = 1 + Math.sin(u * Math.PI) * 0.12 * sqAmp;
         const sxz = 1 / Math.sqrt(stretch);
         a.rig.animGroup.scale.set(sxz, stretch, sxz);
       } else {
-        // Landing squash + spring rebound
         const u = (p - 0.84) / 0.16;
         a.rig.root.position.copy(a.toPos);
         const sq = Math.sin(u * Math.PI) * 0.24 * sqAmp;
@@ -388,7 +380,6 @@ export const createBoardScene: CreateBoardScene = (initialQuality: SceneQuality)
     }
     cameraRig.update(dt, elapsed);
 
-    // Notify FX / external frame callbacks before render
     for (const fn of frameListeners) {
       fn(dt, elapsed);
     }
@@ -425,7 +416,6 @@ export const createBoardScene: CreateBoardScene = (initialQuality: SceneQuality)
     const high = quality.tier === 'high';
     renderer.shadowMap.enabled = high;
     keyLight.castShadow = high;
-    accentLight.intensity = high ? 1.6 : 0;
     board.setShadows(high);
     for (const rig of rigs.values()) rig.setShadows(high);
     arena.setQuality(quality);
